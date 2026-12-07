@@ -2,179 +2,96 @@
 
 declare(strict_types=1);
 
-use Illuminate\Support\Facades\Event;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
-use Osoobe\DimePay\Data\Orders\CreateOrderData;
-use Osoobe\DimePay\Data\Orders\CreateOrderResponseData;
-use Osoobe\DimePay\Events\OrderCreated;
+use Osoobe\DimePay\Data\Payments\BridgeRefundOptionsData;
+use Osoobe\DimePay\Data\Shared\BridgePaymentData;
+use Osoobe\DimePay\Exceptions\DimePayAuthException;
+use Osoobe\DimePay\Exceptions\DimePayNotFoundException;
 use Osoobe\DimePay\Exceptions\DimePayValidationException;
 use Osoobe\DimePay\Facades\DimePay;
 
-function makeBridgeOrderData(array $overrides = []): CreateOrderData
-{
-    return CreateOrderData::from(array_merge([
-        'id' => 'BRIDGE-001',
-        'total' => 2000,
-        'subtotal' => 2000,
-        'currency' => 'USD',
-        'email' => 'buyer@example.com',
-        'ipAddress' => '127.0.0.1',
-        'referenceTransactionId' => 'REF-BRIDGE-001',
-        'items' => [
-            [
-                'id' => 'SKU-BOOK-1',
-                'name' => 'Hardcover Book',
-                'price' => 500,
-                'quantity' => 1,
-                'sku' => 'BOOK-001',
-                'shortDescription' => 'A book',
-                'imageUrl' => 'https://example.com/book.jpg',
-                'merchantId' => 'm4D8mQ1wMrdTUIg',
-            ],
-            [
-                'id' => 'SKU-COURSE-1',
-                'name' => 'Online Course',
-                'price' => 1500,
-                'quantity' => 1,
-                'sku' => 'COURSE-001',
-                'shortDescription' => 'A course',
-                'imageUrl' => 'https://example.com/course.jpg',
-                'merchantId' => 'm7UarSiV9zWxN6v',
-            ],
-        ],
-        'split' => [
-            ['merchantId' => 'm4D8mQ1wMrdTUIg', 'amount' => 500, 'fee' => 10],
-            ['merchantId' => 'm7UarSiV9zWxN6v', 'amount' => 1500, 'fee' => 30],
-        ],
-        'taxes' => [],
-    ], $overrides));
-}
+const LINKED_MERCHANT = 'brm_9CKxgfQk_jDKOHNVm_H8696T87_2alsOAP';
 
-it('creates a split order with correct merchant_id snake_case in payload', function () {
-    Http::fake([
-        '*/orders' => Http::response(['order_url' => 'https://sandbox.dimepay.app/e-order/bridge123'], 201),
-    ]);
+it('takes an order for a linked merchant, marketplace keeping a fee', function () {
+    Http::fake(['*/orders' => Http::response(orderResponse(), 201)]);
 
-    $response = DimePay::orders()->create(makeBridgeOrderData());
-
-    expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-    expect($response->orderUrl)->toBe('https://sandbox.dimepay.app/e-order/bridge123');
-
-    // Verify the JWT payload sent to the API contains merchant_id snake_case
-    Http::assertSent(function ($request) {
-        $body = $request->data();
-
-        // body has lang and data (JWT) — we just confirm the request was made
-        return isset($body['lang']) && isset($body['data']);
-    });
-});
-
-it('fires OrderCreated event for a bridge order', function () {
-    Event::fake();
-
-    Http::fake([
-        '*/orders' => Http::response(['order_url' => 'https://sandbox.dimepay.app/e-order/bridge123'], 201),
-    ]);
-
-    DimePay::orders()->create(makeBridgeOrderData());
-
-    Event::assertDispatched(OrderCreated::class);
-});
-
-it('creates a single merchant bridge order', function () {
-    Http::fake([
-        '*/orders' => Http::response(['order_url' => 'https://sandbox.dimepay.app/e-order/bridge456'], 201),
-    ]);
-
-    $response = DimePay::orders()->create(makeBridgeOrderData([
-        'total' => 500,
-        'subtotal' => 500,
-        'items' => [
-            [
-                'id' => 'SKU-BOOK-1',
-                'name' => 'Hardcover Book',
-                'price' => 500,
-                'quantity' => 1,
-                'sku' => 'BOOK-001',
-                'shortDescription' => 'A book',
-                'imageUrl' => 'https://example.com/book.jpg',
-                'merchantId' => 'm4D8mQ1wMrdTUIg',
-            ],
-        ],
-        'split' => [
-            ['merchantId' => 'm4D8mQ1wMrdTUIg', 'amount' => 500, 'fee' => 10],
-        ],
+    DimePay::orders()->create(makeOrderData([
+        'bridge' => new BridgePaymentData(destination: LINKED_MERCHANT, fee: 10),
     ]));
 
-    expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-    expect($response->orderUrl)->not->toBeEmpty();
+    Http::assertSent(fn (Request $r) => sentBody($r)['bridge'] === ['destination' => LINKED_MERCHANT, 'fee' => 10]);
 });
 
-it('creates a bridge order with multiple items per merchant', function () {
-    Http::fake([
-        '*/orders' => Http::response(['order_url' => 'https://sandbox.dimepay.app/e-order/bridge789'], 201),
-    ]);
+it('sends merchant_of_record and amount in snake_case', function () {
+    Http::fake(['*/orders' => Http::response(orderResponse(), 201)]);
 
-    $response = DimePay::orders()->create(makeBridgeOrderData([
-        'total' => 3000,
-        'subtotal' => 3000,
-        'items' => [
-            [
-                'id' => 'item-1',
-                'name' => 'Book A',
-                'price' => 300,
-                'quantity' => 1,
-                'sku' => 'BOOK-A',
-                'shortDescription' => '',
-                'imageUrl' => 'https://example.com/img.jpg',
-                'merchantId' => 'm4D8mQ1wMrdTUIg',
-            ],
-            [
-                'id' => 'item-2',
-                'name' => 'Book B',
-                'price' => 200,
-                'quantity' => 1,
-                'sku' => 'BOOK-B',
-                'shortDescription' => '',
-                'imageUrl' => 'https://example.com/img.jpg',
-                'merchantId' => 'm4D8mQ1wMrdTUIg',
-            ],
-            [
-                'id' => 'item-3',
-                'name' => 'Course',
-                'price' => 2500,
-                'quantity' => 1,
-                'sku' => 'COURSE-A',
-                'shortDescription' => '',
-                'imageUrl' => 'https://example.com/img.jpg',
-                'merchantId' => 'm7UarSiV9zWxN6v',
-            ],
-        ],
-        'split' => [
-            ['merchantId' => 'm4D8mQ1wMrdTUIg', 'amount' => 500, 'fee' => 10],
-            ['merchantId' => 'm7UarSiV9zWxN6v', 'amount' => 2500, 'fee' => 30],
-        ],
+    DimePay::orders()->create(makeOrderData([
+        'bridge' => ['destination' => LINKED_MERCHANT, 'merchantOfRecord' => BridgePaymentData::MARKETPLACE, 'amount' => 4900],
     ]));
 
-    expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-    expect($response->orderUrl)->not->toBeEmpty();
-});
-
-it('throws DimePayValidationException on mismatched split amounts', function () {
-    Http::fake([
-        '*/orders' => Http::response([
-            'statusCode' => 400,
-            'body' => [
-                'message' => ['Split amounts do not match item totals'],
-                'response' => null,
-            ],
-        ], 400),
+    Http::assertSent(fn (Request $r) => sentBody($r)['bridge'] === [
+        'destination' => LINKED_MERCHANT,
+        'merchant_of_record' => 'marketplace',
+        'amount' => 4900,
     ]);
-
-    expect(fn () => DimePay::orders()->create(makeBridgeOrderData([
-        'split' => [
-            ['merchantId' => 'm4D8mQ1wMrdTUIg', 'amount' => 999, 'fee' => 10], // wrong amount
-            ['merchantId' => 'm7UarSiV9zWxN6v', 'amount' => 999, 'fee' => 30], // wrong amount
-        ],
-    ])))->toThrow(DimePayValidationException::class);
 });
+
+it('charges a stored card for a linked merchant', function () {
+    Http::fake(['*/payments/sale' => Http::response(paymentResult())]);
+
+    DimePay::payments()->sale(makeChargeData([
+        'bridge' => new BridgePaymentData(destination: LINKED_MERCHANT, merchantOfRecord: BridgePaymentData::LINKED_MERCHANT, fee: 25),
+    ]));
+
+    Http::assertSent(fn (Request $r) => sentBody($r)['bridge'] === [
+        'destination' => LINKED_MERCHANT,
+        'merchant_of_record' => 'linked_merchant',
+        'fee' => 25,
+    ]);
+});
+
+it('exposes the Bridge breakdown on the order', function () {
+    Http::fake(['*/orders/*' => Http::response(orderResponse([
+        'bridge' => ['destination' => LINKED_MERCHANT, 'merchant_of_record' => 'marketplace', 'fee' => 10, 'linked_amount' => 4990],
+    ]))]);
+
+    $order = DimePay::orders()->find('ord_20261027_V1StGXR');
+
+    expect($order->bridge['linked_amount'])->toBe(4990);
+});
+
+it('says who funds a partial Bridge refund', function () {
+    Http::fake(['*/payments/refund' => Http::response(paymentResult(['status' => 'PARTIAL_REFUND']))]);
+
+    DimePay::payments()->refund('txn_20261027_PBFpP02', 500, new BridgeRefundOptionsData(
+        refundFromLinkedAccount: true,
+        refundBridgeFee: false,
+    ));
+
+    Http::assertSent(fn (Request $r) => sentBody($r) === [
+        'transaction_id' => 'txn_20261027_PBFpP02',
+        'amount' => 500,
+        'bridge' => ['refund_from_linked_account' => true, 'refund_bridge_fee' => false],
+    ]);
+});
+
+it('leaves bridge out of a refund with no options set', function () {
+    Http::fake(['*/payments/refund' => Http::response(paymentResult())]);
+
+    DimePay::payments()->refund('txn_1', 500, new BridgeRefundOptionsData);
+
+    Http::assertSent(fn (Request $r) => sentBody($r) === ['transaction_id' => 'txn_1', 'amount' => 500]);
+});
+
+it('maps Bridge errors to exceptions', function (array $error, string $class) {
+    Http::fake(['*/orders' => Http::response(...$error)]);
+
+    expect(fn () => DimePay::orders()->create(makeOrderData([
+        'bridge' => new BridgePaymentData(destination: LINKED_MERCHANT, fee: 10, amount: 4900),
+    ])))->toThrow($class);
+})->with([
+    'fee and amount both sent' => [apiError(400, 'invalid_request_error', 'parameter_invalid', 'Send fee or amount, not both.', 'bridge'), DimePayValidationException::class],
+    'Bridge not enabled' => [apiError(403, 'invalid_request_error', 'bridge_not_enabled', 'Dime Bridge is not enabled.'), DimePayAuthException::class],
+    'not a linked merchant' => [apiError(404, 'invalid_request_error', 'resource_missing', 'No such linked merchant.', 'bridge.destination'), DimePayNotFoundException::class],
+]);

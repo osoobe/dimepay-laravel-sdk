@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Osoobe\DimePay\Services;
 
-use Osoobe\DimePay\Contracts\DimePayV2ClientInterface;
+use Osoobe\DimePay\Contracts\DimePayClientInterface;
 use Osoobe\DimePay\Contracts\WebhookServiceInterface;
 use Osoobe\DimePay\Data\Webhooks\CreateWebhookEndpointData;
 use Osoobe\DimePay\Data\Webhooks\UpdateWebhookEndpointData;
@@ -21,7 +21,7 @@ use Osoobe\DimePay\Support\CursorPage;
 class WebhookService implements WebhookServiceInterface
 {
     public function __construct(
-        private readonly DimePayV2ClientInterface $client,
+        private readonly DimePayClientInterface $client,
     ) {}
 
     public function createEndpoint(CreateWebhookEndpointData $data): WebhookEndpointData

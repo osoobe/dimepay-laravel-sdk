@@ -9,14 +9,12 @@ use Osoobe\DimePay\Commands\InstallCommand;
 use Osoobe\DimePay\Commands\RegisterWebhookCommand;
 use Osoobe\DimePay\Contracts\CardServiceInterface;
 use Osoobe\DimePay\Contracts\DimePayClientInterface;
-use Osoobe\DimePay\Contracts\DimePayV2ClientInterface;
 use Osoobe\DimePay\Contracts\OrderServiceInterface;
 use Osoobe\DimePay\Contracts\PaymentServiceInterface;
 use Osoobe\DimePay\Contracts\TransactionServiceInterface;
 use Osoobe\DimePay\Contracts\WebhookSecretResolver;
 use Osoobe\DimePay\Contracts\WebhookServiceInterface;
 use Osoobe\DimePay\Http\DimePayClient;
-use Osoobe\DimePay\Http\DimePayV2Client;
 use Osoobe\DimePay\Services\CardService;
 use Osoobe\DimePay\Services\OrderService;
 use Osoobe\DimePay\Services\PaymentService;
@@ -47,10 +45,6 @@ class DimePayServiceProvider extends PackageServiceProvider
             return new DimePayClient(config('dimepay'));
         });
 
-        $this->app->singleton(DimePayV2ClientInterface::class, function () {
-            return new DimePayV2Client(config('dimepay'));
-        });
-
         $this->app->singletonIf(OrderServiceInterface::class, function ($app) {
             return new OrderService($app->make(DimePayClientInterface::class));
         });
@@ -63,12 +57,12 @@ class DimePayServiceProvider extends PackageServiceProvider
             return new CardService($app->make(DimePayClientInterface::class));
         });
 
-        $this->app->singletonIf(TransactionServiceInterface::class, function () {
-            return new TransactionService;
+        $this->app->singletonIf(TransactionServiceInterface::class, function ($app) {
+            return new TransactionService($app->make(DimePayClientInterface::class));
         });
 
         $this->app->singletonIf(WebhookServiceInterface::class, function ($app) {
-            return new WebhookService($app->make(DimePayV2ClientInterface::class));
+            return new WebhookService($app->make(DimePayClientInterface::class));
         });
 
         $this->app->bindIf(WebhookSecretResolver::class, ConfigWebhookSecretResolver::class);

@@ -20,10 +20,12 @@ return [
     | API Credentials
     |--------------------------------------------------------------------------
     |
-    | client_key — sent as the `client_key` header on every API request.
-    | secret_key — used server-side to sign JWT payloads. Never expose this.
+    | client_key — sent as the `X-Dime-Client` header (`ck_…`).
+    | secret_key — sent as `Authorization: Bearer` (`sk_…`). Server-side only:
+    |              never expose it to a browser or mobile app.
     |
-    | Obtain both from your DimePay dashboard → Developer section.
+    | Both must belong to the same API key, and a key only works in the
+    | environment that issued it. Obtain them from your DimePay dashboard.
     |
     */
     'client_key' => env('DIMEPAY_CLIENT_KEY'),
@@ -34,28 +36,21 @@ return [
     | Base URLs
     |--------------------------------------------------------------------------
     |
-    | The SDK automatically resolves the correct URL based on `environment`.
+    | DimePay API v2. The SDK picks the URL for `environment`.
     | Override here if you're behind a proxy or DimePay changes endpoints.
+    |
+    | payment_page_urls — the Dime-hosted page buyers are sent to, to pay an
+    | order (`{url}/e-order/{order token}`). Returned as `paymentUrl`.
     |
     */
     'base_urls' => [
-        'production' => env('DIMEPAY_PRODUCTION_URL', 'https://api.dimepay.app/dapi/v1'),
-        'sandbox' => env('DIMEPAY_SANDBOX_URL', 'https://sandbox.api.dimepay.app/dapi/v1'),
+        'production' => env('DIMEPAY_PRODUCTION_URL', 'https://api.dimepay.app/dapi/v2'),
+        'sandbox' => env('DIMEPAY_SANDBOX_URL', 'https://sandbox.api.dimepay.app/dapi/v2'),
     ],
 
-    /*
-    |--------------------------------------------------------------------------
-    | API v2 Base URLs
-    |--------------------------------------------------------------------------
-    |
-    | Used by services already migrated to DimePay API v2 (currently webhooks).
-    | v2 authenticates with `X-Dime-Client` + `Authorization: Bearer`, using
-    | the same client_key / secret_key pair as above.
-    |
-    */
-    'v2_base_urls' => [
-        'production' => env('DIMEPAY_V2_PRODUCTION_URL', 'https://api.dimepay.app/dapi/v2'),
-        'sandbox' => env('DIMEPAY_V2_SANDBOX_URL', 'https://sandbox.api.dimepay.app/dapi/v2'),
+    'payment_page_urls' => [
+        'production' => 'https://pay.dimepay.app',
+        'sandbox' => 'https://pay.sandbox.dimepay.app',
     ],
 
     /*
@@ -64,7 +59,11 @@ return [
     |--------------------------------------------------------------------------
     |
     | timeout     — seconds before a request is aborted.
-    | retries     — number of automatic retries on connection failure.
+    | retries     — automatic retries after a connection failure or a 5xx.
+    |               Only GET requests and requests sent with an
+    |               `Idempotency-Key` are retried. Orders, sales, auths,
+    |               hosted pages and refunds are never retried, because a
+    |               retry could charge twice.
     | retry_delay — milliseconds to wait between retries.
     |
     */
@@ -129,10 +128,14 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | JWT Signing
+    | JWT Signing (Dime Web SDK only)
     |--------------------------------------------------------------------------
     |
-    | algorithm — HMAC algorithm used to sign order and card payloads.
+    | API requests are not signed. These settings apply only to
+    | `DimePay::jwt()->sign()`, which signs the order claims your server
+    | hands to the Dime Web SDK 2.x payment page.
+    |
+    | algorithm — HMAC algorithm (DimePay expects HS256).
     | ttl       — token time-to-live in seconds.
     |
     */

@@ -2,89 +2,35 @@
 
 declare(strict_types=1);
 
+/*
+ * How an app can test its DimePay calls: fake the HTTP layer with Http::fake().
+ * The README's "Testing Your App" section mirrors these.
+ */
+
 use Illuminate\Support\Facades\Http;
-use Osoobe\DimePay\Data\Orders\CreateOrderData;
-use Osoobe\DimePay\Data\Orders\CreateOrderResponseData;
-use Osoobe\DimePay\Data\Payments\DirectPaymentData;
-use Osoobe\DimePay\Data\Payments\PaymentParamsData;
-use Osoobe\DimePay\Data\Payments\PaymentResponseData;
 use Osoobe\DimePay\Facades\DimePay;
 
-function makeFullOrderData(): CreateOrderData
-{
-    return new CreateOrderData(
-        id: 'ORDER-001',
-        total: 5000,
-        subtotal: 5000,
-        currency: 'JMD',
-        email: 'test@example.com',
-        ipAddress: '127.0.0.1',
-        referenceTransactionId: 'REF-001',
-        items: [
-            ['id' => 'item-1', 'name' => 'Test', 'price' => 5000, 'quantity' => 1, 'sku' => 'TEST-001'],
-        ],
-        taxes: [],
-    );
-}
-
-function makeFullDirectPaymentData(): DirectPaymentData
-{
-    return new DirectPaymentData(
-        id: 'ORDER-001',
-        total: 5000,
-        subtotal: 5000,
-        currency: 'JMD',
-        email: 'test@example.com',
-        ipAddress: '127.0.0.1',
-        referenceTransactionId: 'REF-001',
-        paymentParams: new PaymentParamsData(source: 'TOKEN', token: 'card_test123'),
-        items: [
-            ['id' => 'item-1', 'name' => 'Test', 'price' => 5000, 'quantity' => 1, 'sku' => 'TEST-001'],
-        ],
-        taxes: [],
-    );
-}
-
 it('can fake order creation using Http::fake', function () {
-    Http::fake([
-        '*/orders' => Http::response([
-            'order_url' => 'https://sandbox.dimepay.app/e-order/fake123',
-        ], 201),
-    ]);
+    Http::fake(['*/orders' => Http::response(['token' => 'ord_fake123', 'status' => 'PENDING'], 201)]);
 
-    $response = DimePay::orders()->create(makeFullOrderData());
+    $order = DimePay::orders()->create(makeOrderData());
 
-    expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-    expect($response->orderUrl)->toBe('https://sandbox.dimepay.app/e-order/fake123');
+    expect($order->token)->toBe('ord_fake123')
+        ->and($order->paymentUrl)->toBe('https://pay.sandbox.dimepay.app/e-order/ord_fake123');
 });
 
-it('can fake a sale payment using Http::fake', function () {
-    Http::fake([
-        '*/payments/sale' => Http::response([
-            'id' => 'txn_fake123',
-            'amount' => 5000,
-            'finalAmount' => 5000,
-            'consumerFee' => 0,
-            'currency' => 'JMD',
-            'status' => 'COMPLETE',
-            'source' => 'CARD',
-            'refunded' => false,
-            'settled' => true,
-        ], 200),
-    ]);
+it('can fake a sale using Http::fake', function () {
+    Http::fake(['*/payments/sale' => Http::response(['token' => 'txn_fake123', 'status' => 'COMPLETE'])]);
 
-    $response = DimePay::payments()->sale(makeFullDirectPaymentData());
+    $result = DimePay::payments()->sale(makeChargeData());
 
-    expect($response)->toBeInstanceOf(PaymentResponseData::class);
-    expect($response->status)->toBe('COMPLETE');
+    expect($result->status)->toBe('COMPLETE');
 });
 
-it('no real http calls are made when Http::fake is used', function () {
-    Http::fake([
-        '*' => Http::response(['order_url' => 'https://sandbox.dimepay.app/e-order/fake'], 201),
-    ]);
+it('makes no real http calls when Http::fake is used', function () {
+    Http::fake(['*' => Http::response(['token' => 'ord_fake'], 201)]);
 
-    DimePay::orders()->create(makeFullOrderData());
+    DimePay::orders()->create(makeOrderData());
 
     Http::assertSentCount(1);
 });

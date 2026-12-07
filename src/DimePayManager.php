@@ -7,13 +7,14 @@ namespace Osoobe\DimePay;
 use Illuminate\Contracts\Container\Container;
 use Osoobe\DimePay\Contracts\CardServiceInterface;
 use Osoobe\DimePay\Contracts\DimePayClientInterface;
-use Osoobe\DimePay\Contracts\DimePayV2ClientInterface;
 use Osoobe\DimePay\Contracts\OrderServiceInterface;
 use Osoobe\DimePay\Contracts\PaymentServiceInterface;
+use Osoobe\DimePay\Contracts\TransactionServiceInterface;
 use Osoobe\DimePay\Contracts\WebhookServiceInterface;
 use Osoobe\DimePay\Services\CardService;
 use Osoobe\DimePay\Services\OrderService;
 use Osoobe\DimePay\Services\PaymentService;
+use Osoobe\DimePay\Services\TransactionService;
 use Osoobe\DimePay\Services\WebhookService;
 use Osoobe\DimePay\Support\JwtSigner;
 
@@ -52,18 +53,30 @@ class DimePayManager
         return $this->app->make(CardServiceInterface::class);
     }
 
+    public function transactions(): TransactionServiceInterface
+    {
+        if ($this->configOverride) {
+            return new TransactionService($this->makeClient());
+        }
+
+        return $this->app->make(TransactionServiceInterface::class);
+    }
+
     /**
-     * DimePay API v2 webhook endpoints and event log.
+     * Webhook endpoints and the event log.
      */
     public function webhooks(): WebhookServiceInterface
     {
         if ($this->configOverride) {
-            return new WebhookService($this->makeV2Client());
+            return new WebhookService($this->makeClient());
         }
 
         return $this->app->make(WebhookServiceInterface::class);
     }
 
+    /**
+     * Signs order claims for the Dime Web SDK 2.x payment page.
+     */
     public function jwt(): JwtSigner
     {
         if ($this->configOverride) {
@@ -89,12 +102,6 @@ class DimePayManager
     private function makeClient(): DimePayClientInterface
     {
         return $this->app->make(DimePayClientInterface::class)
-            ->withConfig($this->configOverride);
-    }
-
-    private function makeV2Client(): DimePayV2ClientInterface
-    {
-        return $this->app->make(DimePayV2ClientInterface::class)
             ->withConfig($this->configOverride);
     }
 }

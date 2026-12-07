@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Osoobe\DimePay\Exceptions;
 
 use Exception;
+use Throwable;
 
 class DimePayException extends Exception
 {
@@ -14,11 +15,19 @@ class DimePayException extends Exception
 
     protected int $status = 0;
 
-    /** v2 only: `invalid_request_error`, `card_error`, `idempotency_error` or `api_error`. */
+    /** `invalid_request_error`, `card_error`, `idempotency_error` or `api_error`. */
     protected ?string $errorType = null;
 
-    /** v2 only: the request field that caused the failure, when DimePay names one. */
+    /** The request field that caused the failure, when DimePay names one. */
     protected ?string $param = null;
+
+    /**
+     * Final so that `new static` in the factories below is safe for every subclass.
+     */
+    final public function __construct(string $message = '', int $code = 0, ?Throwable $previous = null)
+    {
+        parent::__construct($message, $code, $previous);
+    }
 
     public static function fromResponse(int $status, string $errorCode, string $message, array $details = []): static
     {
