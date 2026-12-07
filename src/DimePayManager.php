@@ -7,11 +7,14 @@ namespace Osoobe\DimePay;
 use Illuminate\Contracts\Container\Container;
 use Osoobe\DimePay\Contracts\CardServiceInterface;
 use Osoobe\DimePay\Contracts\DimePayClientInterface;
+use Osoobe\DimePay\Contracts\DimePayV2ClientInterface;
 use Osoobe\DimePay\Contracts\OrderServiceInterface;
 use Osoobe\DimePay\Contracts\PaymentServiceInterface;
+use Osoobe\DimePay\Contracts\WebhookServiceInterface;
 use Osoobe\DimePay\Services\CardService;
 use Osoobe\DimePay\Services\OrderService;
 use Osoobe\DimePay\Services\PaymentService;
+use Osoobe\DimePay\Services\WebhookService;
 use Osoobe\DimePay\Support\JwtSigner;
 
 class DimePayManager
@@ -49,6 +52,18 @@ class DimePayManager
         return $this->app->make(CardServiceInterface::class);
     }
 
+    /**
+     * DimePay API v2 webhook endpoints and event log.
+     */
+    public function webhooks(): WebhookServiceInterface
+    {
+        if ($this->configOverride) {
+            return new WebhookService($this->makeV2Client());
+        }
+
+        return $this->app->make(WebhookServiceInterface::class);
+    }
+
     public function jwt(): JwtSigner
     {
         if ($this->configOverride) {
@@ -74,6 +89,12 @@ class DimePayManager
     private function makeClient(): DimePayClientInterface
     {
         return $this->app->make(DimePayClientInterface::class)
+            ->withConfig($this->configOverride);
+    }
+
+    private function makeV2Client(): DimePayV2ClientInterface
+    {
+        return $this->app->make(DimePayV2ClientInterface::class)
             ->withConfig($this->configOverride);
     }
 }

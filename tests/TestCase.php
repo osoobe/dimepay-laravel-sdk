@@ -8,6 +8,7 @@ use Orchestra\Testbench\TestCase as OrchestraTestCase;
 use Osoobe\DimePay\DimePayServiceProvider;
 use Osoobe\DimePay\Facades\DimePay;
 use Spatie\LaravelData\LaravelDataServiceProvider;
+use Spatie\WebhookClient\WebhookClientServiceProvider;
 
 abstract class TestCase extends OrchestraTestCase
 {
@@ -20,6 +21,7 @@ abstract class TestCase extends OrchestraTestCase
     {
         return [
             LaravelDataServiceProvider::class,
+            WebhookClientServiceProvider::class,
             DimePayServiceProvider::class,
         ];
     }

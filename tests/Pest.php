@@ -22,7 +22,11 @@ function sandboxConfig(array $overrides = []): array
         'retry_delay' => 500,
         'logging' => ['enabled' => false, 'channel' => 'stack', 'level' => 'debug'],
         'routes' => ['enabled' => false, 'prefix' => 'dimepay', 'middleware' => ['api']],
-        'webhook' => ['secret' => 'test-webhook-secret-key-256bit-long', 'tolerance' => 300],
+        'v2_base_urls' => [
+            'production' => 'https://api.dimepay.app/dapi/v2',
+            'sandbox' => 'https://sandbox.api.dimepay.app/dapi/v2',
+        ],
+        'webhook' => ['secret' => 'whsec_test_current_secret', 'previous_secret' => null],
         'jwt' => ['algorithm' => 'HS256', 'ttl' => 3600],
     ], $overrides);
 }

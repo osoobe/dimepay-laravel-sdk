@@ -50,7 +50,7 @@ function sandboxApiConfig(): array
         'retries' => 1,
         'retry_delay' => 500,
         'logging' => ['enabled' => false, 'channel' => 'stack', 'level' => 'debug'],
-        'webhook' => ['secret' => null, 'tolerance' => 300],
+        'webhook' => ['secret' => null, 'previous_secret' => null],
         'jwt' => ['algorithm' => 'HS256', 'ttl' => 3600],
     ];
 }

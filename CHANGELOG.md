@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+DimePay API v2 migration, phase 1: webhooks. See `TODO-V2.md` for the remaining phases.
+
+### Security
+- **Webhook signatures are now verified.** `DimePaySignatureValidator` previously accepted every request,
+  so anyone could POST a forged event to `/dimepay/webhook`. It now checks `X-Dime-Signature: v1=<hex>`
+  (HMAC-SHA256 of the raw body) with a constant-time compare, and **fails closed** when no secret is configured.
+- v2 client never auto-retries non-idempotent requests (`POST /payments/sale`, `/auth`, `/orders`,
+  `/hosted-page`, `PUT /payments/refund`), which could otherwise double-charge after a timeout.
+- Webhook signing secrets and card fields are redacted from SDK logs and from `DimePayRequestFailed` payloads.
+
+### Added
+- `DimePayV2Client`: v2 transport (`X-Dime-Client` + Bearer auth, plain JSON, v2 error shape, `DELETE`, query strings).
+- `DimePay::webhooks()`: register/list/update/delete endpoints, rotate secret, list event types,
+  list/retrieve/replay events (`WebhookService`).
+- `php artisan dimepay:webhook:register`: registers the endpoint and prints the signing secret once.
+- `DimePayWebhook` (parsed delivery), `WebhookEventType` enum (46 types), per-type events `dimepay-webhooks::<type>`.
+- Webhook dedup on `event_id`; a replay of an event that failed to process is processed again.
+- `webhook.previous_secret` for zero-downtime secret rotation; `WebhookSecretResolver` contract for multi-tenant apps.
+- `CursorPage` for v2 list responses; `DimePayCardException` (402); `getErrorType()` / `getParam()` on exceptions.
+- `DimePayRequestFailed` is now dispatched (by the v2 client). It was documented before but never fired.
+
+### Changed
+- **Breaking:** the webhook route rejects unsigned deliveries, including v1 per-order `webhook_url` callbacks.
+- **Breaking:** `DimePayWebhookReceived` is constructed from a `DimePayWebhook`. `$type` now comes from
+  `event_type` and `$payload` is still the full body; the parsed delivery is on `$webhook`.
+- The webhook route no longer needs a `dimepay` entry in `config/webhook-client.php`; one you define still takes precedence.
+  `dimepay:install` no longer publishes that file (spatie's default entry in it breaks spatie's config repository).
+- Webhook payloads are stored from the raw body, so TrimStrings / ConvertEmptyStringsToNull no longer alter them.
+
+### Removed
+- `webhook.tolerance`. It was never enforced, and v2 signs no timestamp: retries keep the original `occurred_at`
+  for about 3 days, so a time window would reject legitimate retries. Duplicates are handled by `event_id` instead.
+
 ### Fixed
 - CardData now accepts partial responses from GET /cards/{cardRequestToken} — five identity/state fields made nullable.
 

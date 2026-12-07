@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Facade;
 use Osoobe\DimePay\Contracts\CardServiceInterface;
 use Osoobe\DimePay\Contracts\OrderServiceInterface;
 use Osoobe\DimePay\Contracts\PaymentServiceInterface;
+use Osoobe\DimePay\Contracts\WebhookServiceInterface;
 use Osoobe\DimePay\DimePayManager;
 use Osoobe\DimePay\Support\JwtSigner;
 
@@ -15,6 +16,7 @@ use Osoobe\DimePay\Support\JwtSigner;
  * @method static OrderServiceInterface orders()
  * @method static PaymentServiceInterface payments()
  * @method static CardServiceInterface cards()
+ * @method static WebhookServiceInterface webhooks()
  * @method static JwtSigner jwt()
  * @method static DimePayManager withConfig(array $config)
  *

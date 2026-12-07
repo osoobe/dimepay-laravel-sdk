@@ -18,6 +18,7 @@ A first-class Laravel SDK for the [DimePay](https://docs.dimepay.net) payment ga
 - [Environment Variables](#environment-variables)
 - [Database Setup](#database-setup)
 - [CSRF Setup](#csrf-setup)
+- [Registering Your Webhook Endpoint](#registering-your-webhook-endpoint)
 - [Configuration Reference](#configuration-reference)
 - [How It Works](#how-it-works)
 - [Usage](#usage)
@@ -107,7 +108,8 @@ DIMEPAY_LOG_CHANNEL=stack
 DIMEPAY_LOG_LEVEL=debug
 DIMEPAY_ROUTES_ENABLED=true
 DIMEPAY_ROUTES_PREFIX=dimepay
-DIMEPAY_WEBHOOK_SECRET=your_webhook_secret   # optional — for signature verification
+DIMEPAY_WEBHOOK_SECRET=whsec_...             # required to receive webhooks; printed by dimepay:webhook:register
+DIMEPAY_WEBHOOK_PREVIOUS_SECRET=             # only while rotating the secret
 ```
 
 ---
@@ -130,9 +132,7 @@ This creates the `webhook_calls` table which stores every incoming webhook from 
 
 ## CSRF Setup
 
-DimePay POSTs webhooks to your app. Since webhooks come from an external server they don't have a CSRF token and will be rejected by Laravel's CSRF middleware.
-
-Exclude the webhook route in `bootstrap/app.php`:
+The webhook route uses the `api` middleware group by default, which has no CSRF check, so there is nothing to do. Only if you changed `routes.middleware` to include `web` do you need to exclude the route, in `bootstrap/app.php`:
 
 ```php
 ->withMiddleware(function (Middleware $middleware) {
@@ -153,30 +153,23 @@ protected $except = [
 
 ---
 
-## Webhook Client Configuration
+## Registering Your Webhook Endpoint
 
-After running `php artisan dimepay:install`, open `config/webhook-client.php` and find or add the `dimepay` entry:
+DimePay API v2 sends signed webhooks to URLs you register through the API. The package configures its own `/dimepay/webhook` route, so you do **not** need to edit `config/webhook-client.php`.
 
-```php
-'configs' => [
-    [
-        'name'                  => 'dimepay',
-        'signing_secret'        => env('DIMEPAY_WEBHOOK_SECRET'),
-        'signature_header_name' => 'X-DimePay-Signature',
-        'signature_validator'   => \Osoobe\DimePay\Webhooks\DimePaySignatureValidator::class,
-        'webhook_profile'       => \Osoobe\DimePay\Webhooks\DimePayWebhookProfile::class,
-        'webhook_response'      => \Spatie\WebhookClient\WebhookResponse\DefaultRespondsTo::class,
-        'webhook_model'         => \Spatie\WebhookClient\Models\WebhookCall::class,
-        'process_webhook_job'   => \Osoobe\DimePay\Webhooks\ProcessDimePayWebhookJob::class,
-    ],
-],
+```bash
+php artisan dimepay:webhook:register
+# or pick a URL and event types explicitly:
+php artisan dimepay:webhook:register https://yourapp.com/dimepay/webhook --event=payment.succeeded --event=payment.failed
 ```
 
-Set your webhook URL in the DimePay dashboard to:
+The URL must be public `https://` (it defaults to your `APP_URL`). The command prints the endpoint's signing secret **once**. Put it in `.env`:
 
+```dotenv
+DIMEPAY_WEBHOOK_SECRET=whsec_...
 ```
-https://yourapp.com/dimepay/webhook
-```
+
+Until it is set, every delivery is rejected. DimePay retries for about 3 days, so nothing is lost while you set it.
 
 ---
 
@@ -201,6 +194,12 @@ return [
         'sandbox'    => env('DIMEPAY_SANDBOX_URL', 'https://sandbox.api.dimepay.app/dapi/v1'),
     ],
 
+    // API v2 (used by services already migrated: webhooks)
+    'v2_base_urls' => [
+        'production' => env('DIMEPAY_V2_PRODUCTION_URL', 'https://api.dimepay.app/dapi/v2'),
+        'sandbox'    => env('DIMEPAY_V2_SANDBOX_URL', 'https://sandbox.api.dimepay.app/dapi/v2'),
+    ],
+
     // HTTP client options
     'timeout'     => 30,    // seconds
     'retries'     => 2,     // auto-retry on server errors
@@ -220,10 +219,10 @@ return [
         'middleware' => ['api'],
     ],
 
-    // Webhook signature verification
+    // Webhook signature verification (fails closed: no secret = every delivery rejected)
     'webhook' => [
-        'secret'    => env('DIMEPAY_WEBHOOK_SECRET'),
-        'tolerance' => 300, // replay-attack window in seconds
+        'secret'          => env('DIMEPAY_WEBHOOK_SECRET'),          // whsec_… from dimepay:webhook:register
+        'previous_secret' => env('DIMEPAY_WEBHOOK_PREVIOUS_SECRET'), // old secret, only while rotating
     ],
 
     // JWT signing
@@ -542,63 +541,142 @@ $order = DimePay::orders()->create(new CreateOrderData(
 return redirect($order->orderUrl);
 ```
 
-Webhook events to listen for:
-- `subscription.created` — after first checkout succeeds
-- `invoice.payment_succeeded` — each successful recurring charge
-- `invoice.payment_failed` — each failed recurring charge
-- `subscription.canceled` / `subscription.paused`
+Webhook events to listen for (see [Webhooks](#webhooks)):
+- `subscription.created`: the first payment succeeded and the subscription was set up
+- `subscription.renewed`: a renewal charge succeeded (`payload.invoice` is the invoice it paid)
+- `subscription.past_due`: a renewal charge failed
+- `subscription.paused` / `subscription.resumed` / `subscription.cancelled`
 
 ---
 
 ## Webhooks
 
-DimePay sends payment events to `POST /dimepay/webhook`. The SDK handles receiving, storing, and queued processing automatically via `spatie/laravel-webhook-client`.
+DimePay API v2 POSTs signed events to `POST /dimepay/webhook`. For every delivery the SDK:
 
-**Full setup checklist:**
-- [ ] `php artisan dimepay:install` run
-- [ ] `php artisan migrate` run (creates `webhook_calls` table)
-- [ ] CSRF exception added for `dimepay/webhook`
-- [ ] `config/webhook-client.php` configured with DimePay classes
-- [ ] Webhook URL set in DimePay dashboard: `https://yourapp.com/dimepay/webhook`
-- [ ] Queue worker running: `php artisan queue:work`
+1. **Verifies the signature.** `X-Dime-Signature: v1=<hex>` must equal the HMAC-SHA256 of the raw body keyed with your signing secret (constant-time compare). Anything else is rejected, and so is every delivery while no secret is configured.
+2. **Drops duplicates.** DimePay re-sends an event when your response is late and when you replay it, and every copy has the same `event_id`. Duplicates are acknowledged but not processed twice. If an earlier copy *failed* to process, a replay is processed again.
+3. **Stores and queues it** (`webhook_calls` table), replying `200` immediately. DimePay requires a 2xx within 7 seconds.
+4. **Fires Laravel events** from the queue job.
 
-**Listen to webhook events in your app:**
+> **v2 events cover resources created through the v2 API.** The webhook pipeline is fully on v2. Orders, payments and card tokenization in this SDK still call v1 and are being migrated (see `TODO-V2.md`), so payment events start arriving once those services move to v2.
+
+**Setup checklist:**
+- [ ] `php artisan dimepay:install`, then `php artisan migrate` (creates `webhook_calls`)
+- [ ] `php artisan dimepay:webhook:register`, with the printed secret in `DIMEPAY_WEBHOOK_SECRET`
+- [ ] A queue worker running: `php artisan queue:work`
+
+### Listening for events
+
+Every event fires `DimePayWebhookReceived`, plus a per-type event named `dimepay-webhooks::<event_type>`:
 
 ```php
-// app/Providers/AppServiceProvider.php or EventServiceProvider.php
-
+use Illuminate\Support\Facades\Event;
+use Osoobe\DimePay\Enums\WebhookEventType;
 use Osoobe\DimePay\Events\DimePayWebhookReceived;
+use Osoobe\DimePay\Webhooks\DimePayWebhook;
 
-Event::listen(DimePayWebhookReceived::class, function ($event) {
-    $type    = $event->type;    // e.g. 'payment.success', 'card.saved'
-    $payload = $event->payload; // full webhook payload array
+// One event type
+Event::listen('dimepay-webhooks::payment.succeeded', function (DimePayWebhook $webhook) {
+    $transactionToken = $webhook->resourceId;            // txn_…
+    $amount = $webhook->get('transaction.amount');       // dot-notation into payload
+});
 
-    match ($type) {
-        'payment.success'           => handlePaymentSuccess($payload),
-        'payment.failed'            => handlePaymentFailed($payload),
-        'card.saved'                => saveCardToken($payload['token'], $payload),
-        'subscription.created'      => activateSubscription($payload),
-        'invoice.payment_succeeded' => renewSubscription($payload),
-        'invoice.payment_failed'    => handleFailedRenewal($payload),
-        default                     => null,
+// A whole family (wildcard listeners receive the event name and an array of arguments)
+Event::listen('dimepay-webhooks::chargeback.*', function (string $event, array $args) {
+    [$webhook] = $args;
+});
+
+// Everything
+Event::listen(DimePayWebhookReceived::class, function (DimePayWebhookReceived $event) {
+    match ($event->webhook->eventType()) {
+        WebhookEventType::PaymentSucceeded => /* … */ null,
+        WebhookEventType::RefundProcessed  => /* … */ null,
+        default => null, // ignore types you don't handle: DimePay may add new ones
     };
 });
 ```
 
-Or use a dedicated listener class:
+`DimePayWebhook` exposes `eventId`, `type`, `occurredAt` (Carbon), `ownerId` (your merchant token), `resourceType`, `resourceId`, `payload`, `raw` (the whole body), `attempt` (1–9), and the helpers `eventType()`, `is(...)`, `get('dot.path')` and `isRetry()`. `WebhookEventType` lists all 46 documented types (payments, refunds, chargebacks, card tokenization, subscriptions, customers, invoices, bank transfers and accounts, Dime Bridge).
+
+**Handling rules from DimePay:** events can arrive **out of order**, so read current state from the API by `resourceId` rather than trusting arrival order. Make handlers idempotent anyway. Treat an unknown `event_type` as something to ignore.
+
+### Rotating the signing secret
 
 ```php
-// app/Listeners/HandleDimePayWebhook.php
-class HandleDimePayWebhook
-{
-    public function handle(DimePayWebhookReceived $event): void
-    {
-        // $event->type, $event->payload
-    }
-}
+$endpoint = DimePay::webhooks()->rotateSecret('hep_…');
+$endpoint->signingSecret; // the new secret, shown only this once
 ```
 
-> **Important:** Webhooks are processed in a queue. Make sure your queue worker is running in production (`php artisan queue:work` or a process manager like Supervisor).
+DimePay signs with the new secret immediately. To rotate without rejecting deliveries:
+set `DIMEPAY_WEBHOOK_PREVIOUS_SECRET` to the old secret and `DIMEPAY_WEBHOOK_SECRET` to the new one, deploy, then clear the previous secret.
+
+### Managing endpoints and replaying events
+
+```php
+use Osoobe\DimePay\Data\Webhooks\CreateWebhookEndpointData;
+use Osoobe\DimePay\Data\Webhooks\UpdateWebhookEndpointData;
+
+$webhooks = DimePay::webhooks();
+
+$endpoint = $webhooks->createEndpoint(new CreateWebhookEndpointData(
+    url: 'https://yourapp.com/dimepay/webhook',
+    enabledEvents: [WebhookEventType::PaymentSucceeded, WebhookEventType::PaymentFailed], // omit for all
+));
+$endpoint->signingSecret; // store it now
+
+$webhooks->listEndpoints();
+$webhooks->updateEndpoint('hep_…', new UpdateWebhookEndpointData(isActive: false)); // pause
+$webhooks->deleteEndpoint('hep_…');
+$webhooks->eventTypes();                                                        // live list of types
+
+// The event log doubles as an audit trail, with every delivery attempt:
+$page = $webhooks->listEvents(WebhookEventType::PaymentFailed, limit: 50);
+foreach ($page as $event) {
+    $event->deliveries[0]->status; // PENDING | DELIVERED | FAILED
+}
+$next = $webhooks->listEvents(startingAfter: $page->lastToken()); // when $page->hasMore
+
+$webhooks->replayEvent('whe_…'); // re-send after fixing your handler (takes the whe_ token, not evt_)
+```
+
+Webhook endpoint secrets are never written to the SDK's logs, and `WebhookEndpointData::toArray()` / `toJson()` leave them out.
+
+### Multi-tenant apps
+
+If each tenant registers its own endpoint, bind a resolver that returns **only that tenant's** secrets. The body's `owner_id` (merchant token) is safe to look up by, because the body must still verify against that tenant's secret:
+
+```php
+use Illuminate\Http\Request;
+use Osoobe\DimePay\Contracts\WebhookSecretResolver;
+
+class TenantWebhookSecretResolver implements WebhookSecretResolver
+{
+    public function secrets(Request $request): array
+    {
+        $tenant = Tenant::where('dimepay_merchant', $request->json('owner_id'))->first();
+
+        return array_filter([$tenant?->dimepay_webhook_secret, $tenant?->dimepay_webhook_previous_secret]);
+    }
+}
+
+// AppServiceProvider::register()
+$this->app->bind(WebhookSecretResolver::class, TenantWebhookSecretResolver::class);
+```
+
+### Testing your handlers
+
+Sign fixtures the same way DimePay does:
+
+```php
+use Osoobe\DimePay\Webhooks\WebhookSignature;
+
+$body = json_encode(['event_id' => 'evt_test', 'event_type' => 'payment.succeeded', 'payload' => [/* … */]]);
+
+$this->call('POST', '/dimepay/webhook', [], [], [], [
+    'CONTENT_TYPE' => 'application/json',
+    'HTTP_X_DIME_SIGNATURE' => WebhookSignature::sign($body, config('dimepay.webhook.secret')),
+], $body)->assertOk();
+```
 
 ---
 
@@ -616,8 +694,9 @@ All events fire from service methods — not controllers — so they fire whethe
 | `PaymentVoided` | Payment voided | `$transactionId`, `$response` |
 | `PaymentRefunded` | Payment refunded | `$transactionId`, `$response` |
 | `CardTokenRequested` | Card tokenization initiated | `$request` (CardRequestData), `$response` (CardRequestResponseData) |
-| `DimePayWebhookReceived` | Incoming webhook received | `$type`, `$payload` |
-| `DimePayRequestFailed` | Any API request fails | `$endpoint`, `$payload`, `$exception` |
+| `DimePayWebhookReceived` | Verified, de-duplicated webhook processed | `$webhook` (DimePayWebhook), `$type`, `$payload` (full body) |
+| `dimepay-webhooks::<event_type>` | Same, per event type (wildcards supported) | `DimePayWebhook` |
+| `DimePayRequestFailed` | Any v2 API request fails (secrets/card data redacted) | `$endpoint`, `$payload`, `$exception` |
 
 ---
 
@@ -658,6 +737,10 @@ try {
     ]);
 }
 ```
+
+**API v2 errors** (webhook management today, more services as they migrate) also carry `getErrorType()` (`invalid_request_error`, `card_error`, `idempotency_error` or `api_error`) and `getParam()` (the offending field). They map `402` to `DimePayCardException` and `403 insufficient_scope` to `DimePayAuthException`.
+
+**Retries on v2:** only `GET` requests, and requests sent with an `Idempotency-Key`, are retried automatically. DimePay documents `POST /orders`, `/payments/sale`, `/payments/auth`, `/payments/hosted-page` and `PUT /payments/refund` as not idempotent, so retrying them after a timeout could charge twice. Before retrying one yourself, check whether the first attempt went through.
 
 ---
 

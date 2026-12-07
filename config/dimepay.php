@@ -45,6 +45,21 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | API v2 Base URLs
+    |--------------------------------------------------------------------------
+    |
+    | Used by services already migrated to DimePay API v2 (currently webhooks).
+    | v2 authenticates with `X-Dime-Client` + `Authorization: Bearer`, using
+    | the same client_key / secret_key pair as above.
+    |
+    */
+    'v2_base_urls' => [
+        'production' => env('DIMEPAY_V2_PRODUCTION_URL', 'https://api.dimepay.app/dapi/v2'),
+        'sandbox' => env('DIMEPAY_V2_SANDBOX_URL', 'https://sandbox.api.dimepay.app/dapi/v2'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | HTTP Client Options
     |--------------------------------------------------------------------------
     |
@@ -95,14 +110,21 @@ return [
     | Webhook
     |--------------------------------------------------------------------------
     |
-    | secret    — used to verify incoming webhook signatures from DimePay.
-    | tolerance — replay-attack window in seconds. Requests older than this
-    |             value will be rejected (when signature verification is active).
+    | secret          — the endpoint's `signing_secret` (`whsec_…`), returned
+    |                   once by `php artisan dimepay:webhook:register` or
+    |                   when the secret is rotated. Every delivery's
+    |                   `X-Dime-Signature` is verified against it.
+    | previous_secret — while rotating, set this to the old secret so that
+    |                   deliveries signed before the switch still verify.
+    |                   Clear it once the rotation is done.
+    |
+    | Without a secret every delivery is rejected (fail closed). DimePay
+    | retries for about 3 days, so nothing is lost while you set it.
     |
     */
     'webhook' => [
         'secret' => env('DIMEPAY_WEBHOOK_SECRET'),
-        'tolerance' => (int) env('DIMEPAY_WEBHOOK_TOLERANCE', 300),
+        'previous_secret' => env('DIMEPAY_WEBHOOK_PREVIOUS_SECRET'),
     ],
 
     /*
