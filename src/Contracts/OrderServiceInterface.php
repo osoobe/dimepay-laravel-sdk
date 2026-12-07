@@ -22,7 +22,8 @@ interface OrderServiceInterface
     public function find(string $token): OrderResponseData;
 
     /**
-     * Newest first.
+     * Newest first. `nextPage()` on the result fetches the next page with the same filters,
+     * and `autoPaging()` walks every page.
      *
      * @param  array{limit?: int, starting_after?: string, ending_before?: string, origin_id?: string, currency?: string, customer_name?: string, include_bridged?: bool}  $params
      * @return CursorPage<OrderResponseData>

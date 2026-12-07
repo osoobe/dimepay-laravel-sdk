@@ -45,10 +45,17 @@ DTOs follow the v2 shapes. See **Upgrading** below.
 - `DimePay::webhooks()`: register/list/update/delete endpoints, rotate secret, list event types,
   list/retrieve/replay events (`WebhookService`).
 - `php artisan dimepay:webhook:register`: registers the endpoint and prints the signing secret once.
+- `php artisan dimepay:ping`: checks that DimePay is reachable and that it accepts your keys, and explains a 401
+  (mismatched pair, or a key from the other environment) or 403 (missing `payment` scope). `dimepay:install`
+  suggests running it once the keys are in `.env`.
+- `DimePay::ping()` / `DimePayClientInterface::ping()`: `GET /ping`, sent without keys.
 - `DimePayWebhook` (parsed delivery), `WebhookEventType` enum (46 types), per-type events `dimepay-webhooks::<type>`.
 - Webhook dedup on `event_id`; a replay of an event that failed to process is processed again.
 - `webhook.previous_secret` for zero-downtime secret rotation; `WebhookSecretResolver` contract for multi-tenant apps.
-- `CursorPage` for v2 list responses; `DimePayCardException` (402); `getErrorType()` / `getParam()` on exceptions.
+- `CursorPage` for v2 list responses, with `nextPage()` (same filters) and `autoPaging()` (a `LazyCollection`
+  that fetches each later page only when iteration reaches it).
+- `DimePayCardException` (402); `getErrorType()` / `getParam()` on exceptions.
+- `phpstan.neon` (Larastan, level 5, `src`): run `vendor/bin/phpstan analyse`.
 - `DimePayRequestFailed` is now dispatched (by the client). It was documented before but never fired.
 
 ### Changed

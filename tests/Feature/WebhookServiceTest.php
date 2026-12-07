@@ -182,6 +182,19 @@ it('lists events with filters and parses deliveries', function () {
         ->and($event->deliveries[0]->lastResponseStatus)->toBe(503);
 });
 
+it('fetches the next page of events with the same filters', function () {
+    Http::fake([V2.'/webhook-events*' => Http::sequence()
+        ->push(['object' => 'list', 'data' => [eventJson(['token' => 'whe_1'])], 'has_more' => true])
+        ->push(['object' => 'list', 'data' => [eventJson(['token' => 'whe_2'])], 'has_more' => false]),
+    ]);
+
+    $next = DimePay::webhooks()->listEvents(WebhookEventType::PaymentFailed, limit: 1)->nextPage();
+
+    expect($next?->data[0]->token)->toBe('whe_2')
+        ->and($next?->nextPage())->toBeNull();
+    Http::assertSent(fn (Request $r) => $r->url() === V2.'/webhook-events?event_type=payment.failed&limit=1&starting_after=whe_1');
+});
+
 it('retrieves and replays an event by its whe_ token', function () {
     Http::fake([
         V2.'/webhook-events/whe_1/replay' => Http::response(['token' => 'whe_1', 'object' => 'webhook_event', 'replayed' => true, 'event_id' => 'evt_1']),

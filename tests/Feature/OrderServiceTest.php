@@ -181,6 +181,22 @@ it('lists orders with filters as a CursorPage', function () {
     Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/orders?origin_id=3f8a1e02-9c4d-4b71-a5e3-6d2f0b8c7a19&limit=2'));
 });
 
+it('walks every page of orders with autoPaging, keeping the filters', function () {
+    Http::fake(['*/orders*' => Http::sequence()
+        ->push(['object' => 'list', 'data' => [orderResponse(['token' => 'ord_1']), orderResponse(['token' => 'ord_2'])], 'has_more' => true])
+        ->push(['object' => 'list', 'data' => [orderResponse(['token' => 'ord_3'])], 'has_more' => false]),
+    ]);
+
+    $tokens = DimePay::orders()->list(['currency' => 'JMD', 'limit' => 2])
+        ->autoPaging()
+        ->map(fn (OrderResponseData $order) => $order->token)
+        ->all();
+
+    expect($tokens)->toBe(['ord_1', 'ord_2', 'ord_3']);
+    Http::assertSentCount(2);
+    Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/orders?currency=JMD&limit=2&starting_after=ord_2'));
+});
+
 it('throws DimePayAuthException on 401', function () {
     Http::fake(['*/orders' => Http::response(...apiError(401, 'invalid_request_error', 'unauthorized', 'Bad key.'))]);
 

@@ -6,6 +6,7 @@ namespace Osoobe\DimePay;
 
 use Illuminate\Foundation\Console\AboutCommand;
 use Osoobe\DimePay\Commands\InstallCommand;
+use Osoobe\DimePay\Commands\PingCommand;
 use Osoobe\DimePay\Commands\RegisterWebhookCommand;
 use Osoobe\DimePay\Contracts\CardServiceInterface;
 use Osoobe\DimePay\Contracts\DimePayClientInterface;
@@ -32,7 +33,7 @@ class DimePayServiceProvider extends PackageServiceProvider
         $package
             ->name('dimepay')
             ->hasConfigFile()
-            ->hasCommands([InstallCommand::class, RegisterWebhookCommand::class]);
+            ->hasCommands([InstallCommand::class, PingCommand::class, RegisterWebhookCommand::class]);
     }
 
     public function packageRegistered(): void

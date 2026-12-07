@@ -11,6 +11,8 @@ interface TransactionServiceInterface
 {
     /**
      * Newest first. An unrecognized filter value is rejected with a `DimePayValidationException`.
+     * `nextPage()` on the result fetches the next page with the same filters, and `autoPaging()`
+     * walks every page.
      *
      * `order_id` is the id you sent when creating the order or charge: use it to check
      * whether a sale or auth that timed out went through before trying again.

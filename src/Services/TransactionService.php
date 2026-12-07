@@ -23,6 +23,8 @@ class TransactionService implements TransactionServiceInterface
         return CursorPage::fromResponse(
             $this->client->get('/transactions', $params),
             fn (array $transaction) => TransactionData::from($transaction),
+            $params,
+            fn (array $params) => $this->list($params),
         );
     }
 

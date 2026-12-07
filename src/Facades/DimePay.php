@@ -19,6 +19,7 @@ use Osoobe\DimePay\Support\JwtSigner;
  * @method static CardServiceInterface cards()
  * @method static TransactionServiceInterface transactions()
  * @method static WebhookServiceInterface webhooks()
+ * @method static array{status?: string, version?: string} ping()
  * @method static JwtSigner jwt()
  * @method static DimePayManager withConfig(array $config)
  *

@@ -75,6 +75,17 @@ class DimePayManager
     }
 
     /**
+     * `GET /ping`: whether the API is reachable, e.g. `['status' => 'ok', 'version' => 'v2']`.
+     * Sends no keys, so it says nothing about them: `php artisan dimepay:ping` checks both.
+     *
+     * @return array{status?: string, version?: string}
+     */
+    public function ping(): array
+    {
+        return $this->client()->ping();
+    }
+
+    /**
      * Signs order claims for the Dime Web SDK 2.x payment page.
      */
     public function jwt(): JwtSigner
@@ -97,6 +108,15 @@ class DimePayManager
         $clone->configOverride = array_merge(config('dimepay'), $config);
 
         return $clone;
+    }
+
+    private function client(): DimePayClientInterface
+    {
+        if ($this->configOverride) {
+            return $this->makeClient();
+        }
+
+        return $this->app->make(DimePayClientInterface::class);
     }
 
     private function makeClient(): DimePayClientInterface

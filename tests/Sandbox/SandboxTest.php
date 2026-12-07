@@ -150,8 +150,12 @@ function liveCardToken(): string
 // Status
 // ─────────────────────────────────────────────────────────────
 
-it('reaches the v2 sandbox', function () {
-    expect(live(fn () => liveClient()->get('/ping')))->toBe(['status' => 'ok', 'version' => 'v2']);
+it('reaches the v2 sandbox without keys', function () {
+    expect(live(fn () => liveClient()->ping()))->toBe(['status' => 'ok', 'version' => 'v2']);
+});
+
+it('accepts the sandbox keys', function () {
+    expect(live(fn () => liveClient()->get('/webhook-event-types'))['data'] ?? [])->toContain('payment.succeeded');
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -174,6 +178,21 @@ it('creates an order, then finds it by token and by origin_id', function () {
 
     $page = live(fn () => liveOrders()->list(['origin_id' => $data->id]));
     expect(collect($page->data)->pluck('token')->all())->toContain($order->token);
+});
+
+it('walks order pages with autoPaging without repeating an order', function () {
+    // Make sure there is more than one page of 2.
+    foreach (range(1, 3) as $i) {
+        live(fn () => liveOrders()->create(liveOrderData()));
+    }
+
+    $first = live(fn () => liveOrders()->list(['limit' => 2]));
+    $tokens = live(fn () => $first->autoPaging()->take(5)->map(fn ($order) => $order->token)->all());
+
+    expect($first->hasMore)->toBeTrue()
+        ->and($tokens)->toHaveCount(5)
+        ->and(array_unique($tokens))->toHaveCount(5)
+        ->and(array_slice($tokens, 0, 2))->toBe(collect($first->data)->pluck('token')->all());
 });
 
 it('creates an order with billing and shipping person and several items', function () {

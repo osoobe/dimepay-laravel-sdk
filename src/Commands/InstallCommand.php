@@ -46,6 +46,10 @@ class InstallCommand extends Command
         $this->line('     <fg=gray>DIMEPAY_CLIENT_KEY=ck_your_client_key</>');
         $this->line('     <fg=gray>DIMEPAY_SECRET_KEY=sk_your_secret_key</>');
         $this->newLine();
+        $this->line('     Then check that DimePay is reachable and accepts them:');
+        $this->newLine();
+        $this->line('     <fg=gray>php artisan dimepay:ping</>');
+        $this->newLine();
 
         $this->line('  2. Run migrations (creates the <fg=cyan>webhook_calls</> table):');
         $this->newLine();

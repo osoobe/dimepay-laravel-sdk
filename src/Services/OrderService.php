@@ -39,6 +39,8 @@ class OrderService implements OrderServiceInterface
         return CursorPage::fromResponse(
             $this->client->get('/orders', $params),
             fn (array $order) => $this->order($order),
+            $params,
+            fn (array $params) => $this->list($params),
         );
     }
 

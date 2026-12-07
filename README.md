@@ -115,6 +115,16 @@ DIMEPAY_ROUTES_PREFIX=dimepay
 DIMEPAY_WEBHOOK_PREVIOUS_SECRET=             # only while rotating the secret
 ```
 
+Check them with:
+
+```bash
+php artisan dimepay:ping
+```
+
+It confirms that DimePay is reachable, then that it accepts your keys. If DimePay rejects them, it says whether
+the pair doesn't match or belongs to the other environment (401), or lacks the `payment` scope (403).
+In code, `DimePay::ping()` checks only that the API is reachable (it sends no keys), e.g. for a health check.
+
 ---
 
 ## Database Setup
@@ -322,14 +332,18 @@ $order = DimePay::orders()->find('ord_20261027_V1StGXR');  // takes the token, n
 $order->status;     // PENDING, COMPLETE, FAILED or CANCELLED
 $order->lineItems;  // LineItemData[]
 
-$page = DimePay::orders()->list(['origin_id' => $yourOrderId, 'limit' => 10]);
+$page = DimePay::orders()->list(['currency' => 'JMD', 'limit' => 50]);
 foreach ($page as $order) { /* OrderResponseData */ }
-if ($page->hasMore) {
-    $next = DimePay::orders()->list(['starting_after' => $page->lastToken()]);
-}
+$next = $page->nextPage(); // the next 50, same filters; null on the last page
+
+// Or every order, as a LazyCollection. Each page is fetched only when iteration reaches it:
+DimePay::orders()->list(['currency' => 'JMD'])->autoPaging()->each(function ($order) { /* … */ });
 ```
 
 `list()` filters: `limit` (1–100), `starting_after`, `ending_before`, `origin_id`, `currency`, `customer_name`, `include_bridged`.
+
+Every list in the SDK returns a `CursorPage` that works this way. `nextPage()` and `autoPaging()` walk forward
+(`starting_after`); on a list requested with `ending_before` they throw a `LogicException`.
 
 > **Order creation is never retried.** If `create()` times out, check `orders()->list(['origin_id' => $data->id])` before creating it again.
 
@@ -571,6 +585,7 @@ DimePay API v2 POSTs signed events to `POST /dimepay/webhook`. For every deliver
 
 **Setup checklist:**
 - [ ] `php artisan dimepay:install`, then `php artisan migrate` (creates `webhook_calls`)
+- [ ] `php artisan dimepay:ping` passes: DimePay is reachable and accepts your keys
 - [ ] `php artisan dimepay:webhook:register`, with the printed secret in `DIMEPAY_WEBHOOK_SECRET`
 - [ ] A queue worker running: `php artisan queue:work`
 
@@ -643,7 +658,7 @@ $page = $webhooks->listEvents(WebhookEventType::PaymentFailed, limit: 50);
 foreach ($page as $event) {
     $event->deliveries[0]->status; // PENDING | DELIVERED | FAILED
 }
-$next = $webhooks->listEvents(startingAfter: $page->lastToken()); // when $page->hasMore
+$next = $page->nextPage(); // same filters; null on the last page
 
 $webhooks->replayEvent('whe_…'); // re-send after fixing your handler (takes the whe_ token, not evt_)
 ```
@@ -771,6 +786,7 @@ DimePay::cards()         // → CardServiceInterface
 DimePay::transactions()  // → TransactionServiceInterface
 DimePay::webhooks()      // → WebhookServiceInterface
 DimePay::jwt()           // → JwtSigner (Dime Web SDK claims only)
+DimePay::ping()          // → ['status' => 'ok', 'version' => 'v2'] (no keys sent)
 ```
 
 **Via Dependency Injection:**

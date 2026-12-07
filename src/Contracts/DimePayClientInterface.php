@@ -24,6 +24,14 @@ interface DimePayClientInterface
     public function delete(string $endpoint, array $headers = []): array;
 
     /**
+     * `GET /ping`: whether the API is reachable, e.g. `['status' => 'ok', 'version' => 'v2']`.
+     * Sends no keys, so it works before they are configured and says nothing about them.
+     *
+     * @return array{status?: string, version?: string}
+     */
+    public function ping(): array;
+
+    /**
      * The Dime-hosted page where the buyer pays an order, for the configured environment:
      * `https://pay.dimepay.app/e-order/{token}` (sandbox: `https://pay.sandbox.dimepay.app/…`).
      */

@@ -80,6 +80,11 @@ class DimePayClient implements DimePayClientInterface
         return $this->send('DELETE', $endpoint, [], $headers);
     }
 
+    public function ping(): array
+    {
+        return $this->send('GET', '/ping', [], authenticate: false);
+    }
+
     public function paymentPageUrl(string $orderToken): string
     {
         $urls = ($this->config['payment_page_urls'] ?? []) + self::DEFAULT_PAYMENT_PAGE_URLS;
@@ -95,10 +100,16 @@ class DimePayClient implements DimePayClientInterface
         return $clone;
     }
 
-    private function send(string $method, string $endpoint, array $options, array $headers = [], array $payload = []): array
-    {
+    private function send(
+        string $method,
+        string $endpoint,
+        array $options,
+        array $headers = [],
+        array $payload = [],
+        bool $authenticate = true,
+    ): array {
         try {
-            $response = $this->makeRequest($method, $headers)->send($method, $this->url($endpoint), $options);
+            $response = $this->makeRequest($method, $headers, $authenticate)->send($method, $this->url($endpoint), $options);
         } catch (ConnectionException $e) {
             $this->fail($endpoint, $payload, new DimePayException(
                 'Could not reach DimePay: '.$e->getMessage(), 0, $e,
@@ -124,20 +135,25 @@ class DimePayClient implements DimePayClientInterface
         return $payload === [] ? [] : ['json' => $payload];
     }
 
-    private function makeRequest(string $method, array $headers): PendingRequest
+    private function makeRequest(string $method, array $headers, bool $authenticate): PendingRequest
     {
-        $clientKey = (string) ($this->config['client_key'] ?? '');
-        $secretKey = (string) ($this->config['secret_key'] ?? '');
-
-        if ($clientKey === '' || $secretKey === '') {
-            throw new DimePayException('DimePay client_key and secret_key must both be set. Check your dimepay config.');
-        }
-
         $request = Http::acceptJson()
             ->asJson()
-            ->withHeaders(['X-Dime-Client' => $clientKey] + $headers)
-            ->withToken($secretKey)
             ->timeout((int) ($this->config['timeout'] ?? 30));
+
+        if ($authenticate) {
+            $clientKey = (string) ($this->config['client_key'] ?? '');
+            $secretKey = (string) ($this->config['secret_key'] ?? '');
+
+            if ($clientKey === '' || $secretKey === '') {
+                throw new DimePayException('DimePay client_key and secret_key must both be set. Check your dimepay config.');
+            }
+
+            $headers = ['X-Dime-Client' => $clientKey] + $headers;
+            $request->withToken($secretKey);
+        }
+
+        $request->withHeaders($headers);
 
         if (!$this->isRetryable($method, $headers)) {
             return $request;

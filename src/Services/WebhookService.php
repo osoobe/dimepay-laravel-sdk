@@ -86,6 +86,8 @@ class WebhookService implements WebhookServiceInterface
         return CursorPage::fromResponse(
             $this->client->get('/webhook-events', $query),
             fn (array $item) => WebhookEventData::from($item),
+            $query,
+            fn (array $next) => $this->listEvents($eventType, $limit, $next['starting_after']),
         );
     }
 
