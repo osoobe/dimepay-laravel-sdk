@@ -13,6 +13,7 @@
   "require": {
     "php": "^8.2",
     "firebase/php-jwt": "^7.0",
+    "illuminate/contracts": "^12.0|^13.0",
     "spatie/laravel-data": "^4.0",
     "guzzlehttp/guzzle": "^7.0",
     "guzzlehttp/psr7": "^2.9",
@@ -20,9 +21,9 @@
     "spatie/laravel-webhook-client": "^3.5"
   },
   "require-dev": {
-      "orchestra/testbench": "^9.0|^10.0",
-      "pestphp/pest": "^3.0",
-      "pestphp/pest-plugin-laravel": "^3.0",
+      "orchestra/testbench": "^10.0|^11.0",
+      "pestphp/pest": "^3.0|^4.0",
+      "pestphp/pest-plugin-laravel": "^3.0|^4.0",
       "laravel/pint": "^1.0",
       "larastan/larastan": "^3.0",
       "nunomaduro/collision": "^8.0"

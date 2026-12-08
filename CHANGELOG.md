@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The SDK now uses DimePay API v2. This is a breaking release (2.0.0).
 
 ### Upgrading
+- **Laravel:** 2.0 needs Laravel 12 or 13 (13 needs PHP 8.3+). Apps on Laravel 10 or 11 stay on 1.x.
 - **Config:** `base_urls` now point to `/dapi/v2`. Republish the config
   (`php artisan vendor:publish --tag=dimepay-config --force`) or update `base_urls`, and check
   `DIMEPAY_PRODUCTION_URL` / `DIMEPAY_SANDBOX_URL`.
@@ -54,6 +55,8 @@ The SDK now uses DimePay API v2. This is a breaking release (2.0.0).
 - Larastan config (`phpstan.neon`).
 
 ### Changed
+- **Breaking:** requires Laravel 12 or 13. Laravel 10 and 11 are no longer supported: they get no security fixes,
+  and Composer refuses to install them by default. Laravel 13 is tested in CI.
 - **Breaking:** all requests go to API v2.
 - **Breaking:** response DTOs match v2. Fields v2 doesn't return were removed.
 - **Breaking:** `OrderItemData` only requires `name` and `price`. All `PersonData` fields are optional.

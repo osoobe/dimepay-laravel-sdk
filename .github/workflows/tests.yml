@@ -10,33 +10,15 @@ jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
+        # Laravel 12 and 13 only. Laravel 10 and 11 no longer get security fixes, and Composer (2.9+) refuses
+        # to install packages with open security advisories, so those rows can't even install.
+        # Laravel 13 needs PHP 8.3+ and Pest 4.
         include:
           - php: "8.2"
-            laravel: "10.*"
-            testbench: "^8.0"
-            pest: "^2.0"
-            pest_plugin: "^2.0"
-            larastan: "^2.0"
-            collision: "^7.0"
-          - php: "8.2"
-            laravel: "11.*"
-            testbench: "^9.0"
-            pest: "^3.0"
-            pest_plugin: "^3.0"
-            larastan: "^3.0"
-            collision: "^8.0"
-          - php: "8.3"
-            laravel: "10.*"
-            testbench: "^8.0"
-            pest: "^2.0"
-            pest_plugin: "^2.0"
-            larastan: "^2.0"
-            collision: "^7.0"
-          - php: "8.3"
-            laravel: "11.*"
-            testbench: "^9.0"
+            laravel: "12.*"
+            testbench: "^10.0"
             pest: "^3.0"
             pest_plugin: "^3.0"
             larastan: "^3.0"
@@ -46,6 +28,20 @@ jobs:
             testbench: "^10.0"
             pest: "^3.0"
             pest_plugin: "^3.0"
+            larastan: "^3.0"
+            collision: "^8.0"
+          - php: "8.3"
+            laravel: "13.*"
+            testbench: "^11.0"
+            pest: "^4.0"
+            pest_plugin: "^4.0"
+            larastan: "^3.0"
+            collision: "^8.0"
+          - php: "8.4"
+            laravel: "13.*"
+            testbench: "^11.0"
+            pest: "^4.0"
+            pest_plugin: "^4.0"
             larastan: "^3.0"
             collision: "^8.0"
 
@@ -75,4 +71,4 @@ jobs:
           composer update --prefer-dist --no-interaction --no-progress
 
       - name: Run tests
-        run: vendor/bin/pest --ci
+        run: vendor/bin/pest --ci --no-coverage

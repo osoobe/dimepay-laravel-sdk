@@ -3,7 +3,7 @@
 [![Latest Version on Packagist](https://img.shields.io/packagist/v/osoobe/dimepay-laravel-sdk.svg?style=flat-square)](https://packagist.org/packages/osoobe/dimepay-laravel-sdk)
 [![Tests](https://img.shields.io/github/actions/workflow/status/osoobe/dimepay-laravel-sdk/tests.yml?label=tests&style=flat-square)](https://github.com/osoobe/dimepay-laravel-sdk/actions)
 [![PHP Version](https://img.shields.io/badge/php-%5E8.2-blue.svg?style=flat-square)](https://www.php.net/)
-[![Laravel](https://img.shields.io/badge/laravel-10%20%7C%2011%20%7C%2012-red.svg?style=flat-square)](https://laravel.com)
+[![Laravel](https://img.shields.io/badge/laravel-12%20%7C%2013-red.svg?style=flat-square)](https://laravel.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE.md)
 
 A first-class Laravel SDK for the [DimePay](https://docs.dimepay.net) payment gateway, on DimePay API v2. Handles orders, hosted payments, card tokenization, sale/auth/increment/capture/void/refund, transactions, Dime Bridge, recurring subscriptions, signed webhooks, and multi-tenant credentials.
@@ -49,8 +49,8 @@ A first-class Laravel SDK for the [DimePay](https://docs.dimepay.net) payment ga
 
 | Dependency | Version |
 |---|---|
-| PHP | ^8.2 |
-| Laravel | ^10.0 \| ^11.0 \| ^12.0 |
+| PHP | ^8.2 (Laravel 13 needs ^8.3) |
+| Laravel | ^12.0 \| ^13.0 (Laravel 10 and 11: use 1.x) |
 | DimePay Account | [Sign up at dimepay.net](https://dimepay.net) |
 
 ---
