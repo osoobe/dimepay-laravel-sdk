@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use Osoobe\DimePay\Enums\WebhookEventType;
@@ -14,6 +15,7 @@ use Osoobe\DimePay\Webhooks\DimePayWebhookConfig;
 use Osoobe\DimePay\Webhooks\DimePayWebhookProfile;
 use Osoobe\DimePay\Webhooks\ProcessDimePayWebhookJob;
 use Osoobe\DimePay\Webhooks\WebhookSignature;
+use Spatie\WebhookClient\Events\InvalidWebhookSignatureEvent;
 use Spatie\WebhookClient\Models\WebhookCall;
 use Spatie\WebhookClient\WebhookProfile\ProcessEverythingWebhookProfile;
 
@@ -112,16 +114,32 @@ it('dispatches a per-type event that wildcard listeners receive', function () {
 it('rejects a delivery signed with the wrong secret', function () {
     Event::fake([DimePayWebhookReceived::class]);
 
-    deliverSigned($this, dimeEvent(), 'whsec_attacker_guess')->assertServerError();
+    deliverSigned($this, dimeEvent(), 'whsec_attacker_guess')->assertForbidden();
 
     Event::assertNotDispatched(DimePayWebhookReceived::class);
     expect(WebhookCall::count())->toBe(0);
 });
 
+it('answers a bad signature with 403, logs a warning, and still fires spatie\'s InvalidWebhookSignatureEvent', function () {
+    Event::fake([InvalidWebhookSignatureEvent::class]);
+    Log::spy();
+
+    deliverSigned($this, dimeEvent(), 'whsec_attacker_guess', ['X-Dime-Event-Id' => 'evt_forged'])
+        ->assertForbidden()
+        ->assertExactJson(['message' => 'Invalid signature.']);
+
+    Event::assertDispatched(InvalidWebhookSignatureEvent::class);
+    Log::shouldHaveReceived('warning')
+        ->withArgs(fn (string $message, array $context) => str_contains($message, 'X-Dime-Signature')
+            && $context['event_id'] === 'evt_forged')
+        ->once();
+    Log::shouldNotHaveReceived('error');
+});
+
 it('rejects a delivery with no signature header', function () {
     Event::fake([DimePayWebhookReceived::class]);
 
-    deliver($this, json_encode(dimeEvent()), null)->assertServerError();
+    deliver($this, json_encode(dimeEvent()), null)->assertForbidden();
 
     Event::assertNotDispatched(DimePayWebhookReceived::class);
     expect(WebhookCall::count())->toBe(0);
@@ -133,7 +151,7 @@ it('rejects a body that was altered after signing', function () {
     $signature = WebhookSignature::sign(json_encode(dimeEvent()), CURRENT_SECRET);
     $forged = json_encode(dimeEvent(['payload' => ['transaction' => ['amount' => 999999]]]));
 
-    deliver($this, $forged, $signature)->assertServerError();
+    deliver($this, $forged, $signature)->assertForbidden();
 
     Event::assertNotDispatched(DimePayWebhookReceived::class);
 });
@@ -143,7 +161,7 @@ it('fails closed when no webhook secret is configured', function () {
     Event::fake([DimePayWebhookReceived::class]);
 
     // An HMAC keyed with an empty string must not count as "valid".
-    deliverSigned($this, dimeEvent(), '')->assertServerError();
+    deliverSigned($this, dimeEvent(), '')->assertForbidden();
 
     Event::assertNotDispatched(DimePayWebhookReceived::class);
     expect(WebhookCall::count())->toBe(0);

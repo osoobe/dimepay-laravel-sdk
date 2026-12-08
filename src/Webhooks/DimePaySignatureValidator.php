@@ -35,10 +35,21 @@ class DimePaySignatureValidator implements SignatureValidator
             return false;
         }
 
-        return WebhookSignature::verify(
+        $valid = WebhookSignature::verify(
             $request->getContent(),
             $request->header(WebhookSignature::HEADER),
             $secrets,
         );
+
+        if (!$valid) {
+            // The only trace of a rejection (it is answered 403, not reported as an exception): a wrong
+            // secret would otherwise go unnoticed while DimePay's retries run out.
+            Log::warning('DimePay webhook rejected: the X-Dime-Signature header is missing or does not match the signing secret.', [
+                'event_id' => $request->header('X-Dime-Event-Id'),
+                'attempt' => $request->header('X-Dime-Attempt'),
+            ]);
+        }
+
+        return $valid;
     }
 }

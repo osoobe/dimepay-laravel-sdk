@@ -15,7 +15,7 @@ use Spatie\LaravelData\Mappers\SnakeCaseMapper;
 final class CardData extends Data
 {
     public function __construct(
-        /** The card token (`card_…`): pass it as `cardToken` to `payments()->sale()` / `authorize()`. */
+        /** The card token (`crd_…`): pass it as `cardToken` to `payments()->sale()` / `authorize()`. */
         public ?string $token = null,
         /** The tokenization request this card came from. Not accepted by the payment endpoints. */
         public ?string $cardRequestToken = null,
@@ -25,6 +25,10 @@ final class CardData extends Data
         public ?string $cardScheme = null,
         public ?string $cardExpiry = null,
         public ?string $currency = null,
+        /**
+         * Whether the card itself has expired. Not the same as `expired` in the `card_request.succeeded`
+         * webhook, which belongs to the request (see `CardRequestResponseData::$expired`).
+         */
         public ?bool $expired = null,
         public ?array $metadata = null,
     ) {}

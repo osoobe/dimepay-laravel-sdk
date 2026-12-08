@@ -38,7 +38,7 @@ function cardResult(array $overrides = []): array
 {
     return array_merge([
         'object' => 'card',
-        'token' => 'card_Lm3PRt9x',
+        'token' => 'crd_Lm3PRt9x',
         'card_request_token' => 'crq_AknWM2rI_mCnLkMCZ_x49WVYRv_tvlpSc7',
         'reference_id' => 'CARD-REQ-001',
         'last_four_digits' => '1111',
@@ -94,10 +94,10 @@ it('verifies the micro-charge amount and returns the stored card', function () {
     $card = DimePay::cards()->verify('crq_AknWM2rI_mCnLkMCZ_x49WVYRv_tvlpSc7', 65);
 
     expect($card)->toBeInstanceOf(CardData::class)
-        ->and($card->token)->toBe('card_Lm3PRt9x');
+        ->and($card->token)->toBe('crd_Lm3PRt9x');
     Http::assertSent(fn (Request $r) => $r->method() === 'PUT'
         && sentBody($r) === ['token' => 'crq_AknWM2rI_mCnLkMCZ_x49WVYRv_tvlpSc7', 'value' => 65]);
-    Event::assertDispatched(CardVerified::class, fn ($e) => $e->card->token === 'card_Lm3PRt9x');
+    Event::assertDispatched(CardVerified::class, fn ($e) => $e->card->token === 'crd_Lm3PRt9x');
 });
 
 it('throws DimePayCardException for a wrong verification amount', function () {
@@ -117,7 +117,7 @@ it('retrieves the stored card by the tokenization request token', function () {
 
     $card = DimePay::cards()->find('crq_AknWM2rI_mCnLkMCZ_x49WVYRv_tvlpSc7');
 
-    expect($card->token)->toBe('card_Lm3PRt9x')
+    expect($card->token)->toBe('crd_Lm3PRt9x')
         ->and($card->cardRequestToken)->toBe('crq_AknWM2rI_mCnLkMCZ_x49WVYRv_tvlpSc7')
         ->and($card->referenceId)->toBe('CARD-REQ-001')
         ->and($card->lastFourDigits)->toBe('1111')

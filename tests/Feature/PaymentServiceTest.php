@@ -75,7 +75,7 @@ it('charges a stored card with the card token at the top level', function () {
         ->and($result->order)->toBe(['token' => 'ord_20261027_V1StGXR']);
     Http::assertSent(fn (Request $r) => $r->url() === 'https://sandbox.api.dimepay.app/dapi/v2/payments/sale'
         && sentBody($r) === [
-            'token' => 'card_abc123',
+            'token' => 'crd_abc123',
             'id' => 'ORDER-001',
             'currency' => 'JMD',
             'subtotal' => 5000,
@@ -96,7 +96,7 @@ it('fires PaymentSaleProcessed', function () {
 
     DimePay::payments()->sale(makeChargeData());
 
-    Event::assertDispatched(PaymentSaleProcessed::class, fn ($e) => $e->request->cardToken === 'card_abc123'
+    Event::assertDispatched(PaymentSaleProcessed::class, fn ($e) => $e->request->cardToken === 'crd_abc123'
         && $e->response->token === 'txn_20261027_PBFpP02');
 });
 
@@ -108,7 +108,7 @@ it('authorizes a stored card', function () {
 
     expect($result->status)->toBe('AUTHORISED');
     Http::assertSent(fn (Request $r) => $r->url() === 'https://sandbox.api.dimepay.app/dapi/v2/payments/auth'
-        && sentBody($r)['token'] === 'card_abc123');
+        && sentBody($r)['token'] === 'crd_abc123');
     Event::assertDispatched(PaymentAuthorized::class);
 });
 

@@ -5,88 +5,76 @@ All notable changes to `osoobe/dimepay-laravel-sdk` will be documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-07
 
-The SDK now runs entirely on DimePay API v2. This is a breaking release (2.0.0): request and response
-DTOs follow the v2 shapes. See **Upgrading** below.
+The SDK now uses DimePay API v2. This is a breaking release (2.0.0).
 
 ### Upgrading
-- **Config:** `base_urls` now points at `/dapi/v2`. A published `config/dimepay.php` still has the v1 URLs:
-  republish it (`php artisan vendor:publish --tag=dimepay-config --force`) or change `base_urls` to
-  `…/dapi/v2`, and unset `DIMEPAY_PRODUCTION_URL` / `DIMEPAY_SANDBOX_URL` if they point at v1. Remove `v2_base_urls`.
-- **Webhooks:** register your endpoint with `php artisan dimepay:webhook:register` and set `DIMEPAY_WEBHOOK_SECRET`.
-  Orders no longer take a `webhookUrl`; every event goes to the registered endpoint.
-- **Orders:** `id` must be a UUID. `create()` returns `OrderResponseData`; redirect to `$order->paymentUrl`
-  (was `orderUrl`). `ipAddress`, `webhookUrl`, `fulfilled`, `taxes` and `split` are gone from `CreateOrderData`.
-- **Charges:** `DirectPaymentData` takes `cardToken` instead of `paymentParams`. Results are keyed by `token`
-  (was `id`): pass `$payment->token` to capture, void, refund and increment.
-- **Cards:** `CardRequestData` requires `webhookUrl`. Verify the card with `cards()->verify()` before `find()`.
-- **Dime Bridge:** replace `split` with `bridge: new BridgePaymentData(destination: 'brm_…', fee: …)`.
+- **Config:** `base_urls` now point to `/dapi/v2`. Republish the config
+  (`php artisan vendor:publish --tag=dimepay-config --force`) or update `base_urls`, and check
+  `DIMEPAY_PRODUCTION_URL` / `DIMEPAY_SANDBOX_URL`.
+- **Webhooks:** register an endpoint with `php artisan dimepay:webhook:register` and set `DIMEPAY_WEBHOOK_SECRET`.
+  Orders no longer take a `webhookUrl`.
+- **Orders:** `id` must be a UUID. Redirect to `$order->paymentUrl` (was `orderUrl`). `ipAddress`, `webhookUrl`,
+  `fulfilled`, `taxes` and `split` were removed from `CreateOrderData`.
+- **Charges:** `DirectPaymentData` takes `cardToken` instead of `paymentParams`. Pass `$payment->token` (was `id`)
+  to capture, void, refund and increment.
+- **Cards:** `CardRequestData` requires `webhookUrl`. Call `cards()->verify()` before `find()`.
+- **Dime Bridge:** replace `split` with `bridge: new BridgePaymentData(...)`.
 
 ### Security
-- **Webhook signatures are now verified.** `DimePaySignatureValidator` previously accepted every request,
-  so anyone could POST a forged event to `/dimepay/webhook`. It now checks `X-Dime-Signature: v1=<hex>`
-  (HMAC-SHA256 of the raw body) with a constant-time compare, and **fails closed** when no secret is configured.
-- The client never auto-retries non-idempotent requests (`POST /payments/sale`, `/auth`, `/orders`,
-  `/hosted-page`, `PUT /payments/refund`), which could otherwise double-charge after a timeout.
-- Webhook signing secrets and card fields are redacted from SDK logs and from `DimePayRequestFailed` payloads.
+- Webhook signatures are now verified. Previously every request was accepted. With no secret set, all webhooks are
+  rejected.
+- A delivery with a missing or wrong signature gets `403` and a warning in the log, not a `500` reported as an
+  exception. DimePay retries it either way.
+- Sales, auths, orders, hosted pages and refunds are never retried automatically.
+- Webhook secrets and card details are redacted from logs and from `DimePayRequestFailed`.
 
 ### Added
-- `DimePayClient` is now the v2 transport: `X-Dime-Client` + Bearer auth, plain JSON, v2 error shape, `DELETE`,
-  query strings (booleans sent as `true`/`false`), and `paymentPageUrl()`.
-- `DimePay::transactions()`: `list()` with filters (e.g. `order_id`, to check a timed-out sale) and `find()`.
-- `orders()->list()` (cursor-paginated, filter by `origin_id`), and `paymentUrl` on orders and hosted pages.
-- `payments()->increment()` (raise an authorization) and partial refunds: `refund($token, $amount, $bridgeOptions)`.
+- `DimePay::transactions()` with `list()` and `find()`.
+- `orders()->list()`.
+- `payments()->increment()` and partial refunds.
 - `cards()->verify()`, `cards()->findRequest()` and `cards()->delete()`.
-- Events: `PaymentIncremented`, `CardVerified`, `CardDeleted`. `PaymentRefunded` gained `$amount`.
-- v2 request fields: `shipping`, `description`, `metadata`, `sendReceiptEmail`, `settlementCountry`,
-  `merchantDescriptorOverride`, `subscriptionInstructions.recurringEndDate`, and `bridge` (`BridgePaymentData`).
-- DTOs `OrderSubscriptionData`, `LineItemData`, `TransactionData`, `BridgeRefundOptionsData`, `config('dimepay.payment_page_urls')`.
-- `DimePay::webhooks()`: register/list/update/delete endpoints, rotate secret, list event types,
-  list/retrieve/replay events (`WebhookService`).
-- `php artisan dimepay:webhook:register`: registers the endpoint and prints the signing secret once.
-- `php artisan dimepay:ping`: checks that DimePay is reachable and that it accepts your keys, and explains a 401
-  (mismatched pair, or a key from the other environment) or 403 (missing `payment` scope). `dimepay:install`
-  suggests running it once the keys are in `.env`.
-- `DimePay::ping()` / `DimePayClientInterface::ping()`: `GET /ping`, sent without keys.
-- `DimePayWebhook` (parsed delivery), `WebhookEventType` enum (46 types), per-type events `dimepay-webhooks::<type>`.
-- Webhook dedup on `event_id`; a replay of an event that failed to process is processed again.
-- `webhook.previous_secret` for zero-downtime secret rotation; `WebhookSecretResolver` contract for multi-tenant apps.
-- `CursorPage` for v2 list responses, with `nextPage()` (same filters) and `autoPaging()` (a `LazyCollection`
-  that fetches each later page only when iteration reaches it).
-- `DimePayCardException` (402); `getErrorType()` / `getParam()` on exceptions.
-- `phpstan.neon` (Larastan, level 5, `src`): run `vendor/bin/phpstan analyse`.
-- `DimePayRequestFailed` is now dispatched (by the client). It was documented before but never fired.
+- `DimePay::webhooks()` to manage endpoints, rotate the secret, and list or replay events.
+- `dimepay:webhook:register` and `dimepay:ping` commands.
+- `DimePay::ping()`.
+- `nextPage()` and `autoPaging()` on list results.
+- `paymentUrl` on orders and hosted pages.
+- Webhook event classes per type (`dimepay-webhooks::<type>`), the `WebhookEventType` enum and `DimePayWebhook`.
+- Duplicate webhooks are ignored (by `event_id`).
+- `webhook.previous_secret` for rotating the webhook secret, and `WebhookSecretResolver` for multi-tenant apps.
+- Order fields: `shipping`, `description`, `metadata`, `sendReceiptEmail`, `settlementCountry`,
+  `merchantDescriptorOverride`, `subscriptionInstructions.recurringEndDate` and `bridge`.
+- Events: `PaymentIncremented`, `CardVerified`, `CardDeleted`. `PaymentRefunded` now includes `$amount`.
+- `DimePayCardException` for declines (402), and `getErrorType()` / `getParam()` on all exceptions.
+- Card payments guide: `docs/CARD-PAYMENTS.md`.
+- Docs for the two `expired` flags. `CardRequestResponseData::$expired`, and `card.expired` in the
+  `card_request.succeeded` webhook, mean the request is closed, not that the card has expired: read `cardExpiry`.
+  `CardData::$expired` is the card's own flag.
+- Larastan config (`phpstan.neon`).
 
 ### Changed
-- **Breaking:** orders, hosted pages, payments and card tokenization call API v2 (`/card-request` became
-  `/card-tokenization`). Request DTOs build their bodies with `toPayload()`, which sends v2's exact keys.
-- **Breaking:** response DTOs follow v2: `OrderResponseData` (`token`, `status`, `lineItems`, `subscription`,
-  `reference`, `paymentUrl`, …), `HostedPageResponseData` (`token`, `checkoutUrl`, `paymentUrl`),
-  `PaymentResponseData` (`token`, `authorized`, `fees`, `referenceTransactionId`, …), `CardRequestResponseData`
-  and `CardData`. Fields v2 does not return were removed.
-- **Breaking:** `OrderItemData` needs only `name` and `price`; `PersonData` fields are all optional.
-- **Breaking:** `DimePayV2Client` / `DimePayV2ClientInterface` were renamed `DimePayClient` / `DimePayClientInterface`.
-- **Breaking:** the webhook route rejects unsigned deliveries, including v1 per-order `webhook_url` callbacks.
-- **Breaking:** `DimePayWebhookReceived` is constructed from a `DimePayWebhook`. `$type` now comes from
-  `event_type` and `$payload` is still the full body; the parsed delivery is on `$webhook`.
-- The webhook route no longer needs a `dimepay` entry in `config/webhook-client.php`; one you define still takes precedence.
-  `dimepay:install` no longer publishes that file (spatie's default entry in it breaks spatie's config repository).
-- Webhook payloads are stored from the raw body, so TrimStrings / ConvertEmptyStringsToNull no longer alter them.
+- **Breaking:** all requests go to API v2.
+- **Breaking:** response DTOs match v2. Fields v2 doesn't return were removed.
+- **Breaking:** `OrderItemData` only requires `name` and `price`. All `PersonData` fields are optional.
+- **Breaking:** unsigned webhooks are rejected, including v1 per-order callbacks.
+- **Breaking:** `/dimepay/callback` returns `status`, `order_id`, `origin_id` and `transaction_id` instead of `token`.
+- **Breaking:** `DimePayWebhookReceived` takes a `DimePayWebhook`. `$type` comes from `event_type`.
+- The webhook route no longer needs a `dimepay` entry in `config/webhook-client.php`.
+  `dimepay:install` no longer publishes that file.
+- Webhook payloads are stored exactly as received.
 
 ### Removed
-- The v1 transport (JWT-wrapped bodies, `client_key` header, `{ statusCode, body }` envelope) and `v2_base_urls`.
-- `JwtSigner::signString()` (v1 only). `DimePay::jwt()->sign()` remains, for Dime Web SDK 2.x order claims.
+- API v1 support.
+- `JwtSigner::signString()`. `DimePay::jwt()->sign()` remains for Dime Web SDK order claims.
 - v1-only DTOs: `CreateOrderResponseData`, `SplitData`, `PaymentParamsData`, `PaymentRequestData`,
   `TransactionInputData`, `AddressData`, `CustomerData`, `SelectedOptionData`, `TaxData`.
-- `webhook.tolerance`. It was never enforced, and v2 signs no timestamp: retries keep the original `occurred_at`
-  for about 3 days, so a time window would reject legitimate retries. Duplicates are handled by `event_id` instead.
+- `webhook.tolerance`. It was never enforced.
 
 ### Fixed
-- The v1 client retried every request on a 5xx, including sales, auths and refunds, which could charge twice.
-  The client now never retries them.
-- CardData now accepts partial responses from GET /cards/{cardRequestToken} — five identity/state fields made nullable.
-- `DimePayException` has a final constructor, so `fromResponse()` / `fromApiError()` are safe on every subclass.
+- `DimePayRequestFailed` is now dispatched.
+- `CardData` accepts partial responses from `GET /cards/{token}`.
+- `DimePayException::fromResponse()` works on every exception subclass.
 
 ## [1.0.0] - 2025-03-17
 

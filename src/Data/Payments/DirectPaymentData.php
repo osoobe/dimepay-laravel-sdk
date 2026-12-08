@@ -20,7 +20,7 @@ final class DirectPaymentData extends Data
     public function __construct(
         /** Your id for the order this charge creates (up to 100 characters). Matched by `orders()->list(['origin_id' => …])`. */
         public string $id,
-        /** The card token (`card_…`) from `DimePay::cards()->find()`. Sent as `token`. Not the tokenization request's token. */
+        /** The card token (`crd_…`) from `DimePay::cards()->find()`. Sent as `token`. Not the tokenization request's token. */
         public string $cardToken,
         public float $total,
         public float $subtotal,

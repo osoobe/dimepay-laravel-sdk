@@ -9,7 +9,7 @@ declare(strict_types=1);
  *   DIMEPAY_CLIENT_KEY=ck_xxx DIMEPAY_SECRET_KEY=sk_xxx vendor/bin/pest tests/Sandbox --group sandbox
  *
  * Optional, to unlock more flows:
- *   DIMEPAY_TEST_CARD_TOKEN=card_xxx           charge flows (sale, auth, capture, void, increment, refund)
+ *   DIMEPAY_TEST_CARD_TOKEN=crd_xxx            charge flows (sale, auth, capture, void, increment, refund)
  *   DIMEPAY_TEST_CARD_REQUEST_TOKEN=crq_xxx    verify + find: open a request, enter a test card on its
  *                                              card_url, then run this (sandbox amount is always 65)
  *   DIMEPAY_TEST_BRIDGE_DESTINATION=brm_xxx    Dime Bridge orders, for an account with a linked merchant
@@ -19,8 +19,10 @@ use Illuminate\Support\Str;
 use Osoobe\DimePay\Data\Cards\CardRequestData;
 use Osoobe\DimePay\Data\Orders\CreateOrderData;
 use Osoobe\DimePay\Data\Payments\DirectPaymentData;
+use Osoobe\DimePay\Data\Payments\PaymentResponseData;
 use Osoobe\DimePay\Data\Shared\BridgePaymentData;
 use Osoobe\DimePay\Exceptions\DimePayException;
+use Osoobe\DimePay\Exceptions\DimePayValidationException;
 use Osoobe\DimePay\Http\DimePayClient;
 use Osoobe\DimePay\Services\CardService;
 use Osoobe\DimePay\Services\OrderService;
@@ -144,6 +146,27 @@ function live(callable $call): mixed
 function liveCardToken(): string
 {
     return getenv('DIMEPAY_TEST_CARD_TOKEN') ?: test()->markTestSkipped('Set DIMEPAY_TEST_CARD_TOKEN');
+}
+
+/**
+ * Right after a sale, a refund fails with 400 "ledger is not found" until DimePay has booked the sale
+ * (under 30 seconds in sandbox). That error means nothing was refunded, so only it is retried.
+ */
+function liveRefundOnceBooked(string $transactionToken, ?float $amount = null): PaymentResponseData
+{
+    $deadline = time() + 90;
+
+    while (true) {
+        try {
+            return livePayments()->refund($transactionToken, $amount);
+        } catch (DimePayValidationException $e) {
+            if (!str_contains($e->getMessage(), 'ledger is not found') || time() >= $deadline) {
+                throw $e;
+            }
+
+            sleep(5);
+        }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -331,11 +354,11 @@ it('authorizes then voids', function () {
 it('refunds part of a sale, then the rest', function () {
     $sale = live(fn () => livePayments()->sale(liveChargeData(liveCardToken())));
 
-    $partial = live(fn () => livePayments()->refund($sale->token, 1000));
+    $partial = live(fn () => liveRefundOnceBooked($sale->token, 1000));
     expect($partial->status)->toBe('PARTIAL_REFUND')
         ->and($partial->referenceTransactionId)->toBe($sale->token);
 
-    expect(live(fn () => livePayments()->refund($sale->token))->status)->toBe('REFUND');
+    expect(live(fn () => liveRefundOnceBooked($sale->token))->status)->toBe('REFUND');
 });
 
 // ─────────────────────────────────────────────────────────────

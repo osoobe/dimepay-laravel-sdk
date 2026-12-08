@@ -61,7 +61,7 @@ function makeChargeData(array $overrides = []): DirectPaymentData
 {
     return DirectPaymentData::from(array_merge([
         'id' => 'ORDER-001',
-        'cardToken' => 'card_abc123',
+        'cardToken' => 'crd_abc123',
         'total' => 5000,
         'subtotal' => 5000,
         'currency' => 'JMD',

@@ -30,6 +30,7 @@ A first-class Laravel SDK for the [DimePay](https://docs.dimepay.net) payment ga
   - [Dime Bridge](#dime-bridge)
   - [Recurring / Subscriptions](#recurring--subscriptions)
   - [Dime Web SDK](#dime-web-sdk)
+- [Card payments guide](docs/CARD-PAYMENTS.md): orders, saved cards, refunds, chargebacks and webhooks together
 - [Webhooks](#webhooks)
 - [Events Reference](#events-reference)
 - [Exception Handling](#exception-handling)
@@ -265,11 +266,15 @@ Later, DimePay POSTs **signed webhook events** (`payment.succeeded`, `refund.pro
 
 **Nothing that moves money is retried automatically.** Orders, hosted pages, sales, auths and refunds are not idempotent at DimePay: a retry after a timeout can charge twice. Only `GET` requests and requests carrying an `Idempotency-Key` are retried.
 
-Every object is identified by its **token** (`ord_…`, `txn_…`, `card_…`). Store tokens as opaque strings.
+Every object is identified by its **token** (`ord_…`, `txn_…`, `crd_…`). Store tokens as opaque strings.
 
 ---
 
 ## Usage
+
+> **Putting it together:** [docs/CARD-PAYMENTS.md](docs/CARD-PAYMENTS.md) shows how orders, saved cards, sales and
+> holds, refunds, chargebacks and webhooks combine in a real app: what to store, one webhook listener for every card
+> event, and what to do when a charge times out.
 
 Amounts are decimal numbers in the currency's major unit: `1100` JMD, `11.50` USD. Supported currencies: USD, JMD, GBP, EUR, TTD, BBD, XCD, GYD, SRD.
 
@@ -360,14 +365,15 @@ return redirect($page->paymentUrl);
 ```
 
 The buyer pays on DimePay's page (card form, 3-D Secure). Then DimePay:
-1. Redirects them to your `redirectUrl`
+1. Redirects them to your `redirectUrl` with `?status=…&order_id=…&origin_id=…&transaction_id=…`. The redirect isn't
+   signed, so confirm with `orders()->find()` or the webhook. (In sandbox, `transaction_id` holds the order token.)
 2. Sends `payment.succeeded` or `payment.failed` to your registered webhook endpoint
 
 ---
 
 ### Payments — Sale / Auth / Increment / Capture / Void / Refund
 
-These charge a **stored card token** (`card_…`) with the buyer not present. Get one through [Card Tokenization](#card-tokenization) first.
+These charge a **stored card token** (`crd_…`) with the buyer not present. Get one through [Card Tokenization](#card-tokenization) first.
 
 #### Sale (charge immediately)
 
@@ -376,7 +382,7 @@ use Osoobe\DimePay\Data\Payments\DirectPaymentData;
 
 $payment = DimePay::payments()->sale(new DirectPaymentData(
     id: (string) Str::uuid(),            // your id for the order this charge creates
-    cardToken: 'card_xxxxxxxxxxxx',      // the stored card token
+    cardToken: 'crd_xxxxxxxxxxxx',      // the stored card token
     total: 5000,
     subtotal: 5000,
     currency: 'JMD',
@@ -413,6 +419,9 @@ $refund = DimePay::payments()->refund($payment->token, 1250.50); // partial; rep
 $refund->token;                   // a new transaction, status REFUND or PARTIAL_REFUND
 $refund->referenceTransactionId;  // the original payment's token
 ```
+
+Right after a sale, a refund can throw `DimePayValidationException` (400, "ledger is not found") until DimePay has
+booked the sale: under 30 seconds in sandbox. Nothing was refunded, so it is safe to try again a little later.
 
 > **Unknown outcomes.** A `DimePayServerException` from `sale()`, `authorize()` or `refund()` means the processor didn't answer, so the money may or may not have moved. The SDK never retries these. Check before trying again:
 > `DimePay::transactions()->list(['order_id' => $chargeData->id])`.
@@ -467,7 +476,7 @@ A wrong amount throws `DimePayCardException` (`getParam()` is `value`). The thir
 
 ```php
 $card = DimePay::cards()->find($request->token);   // takes the request token, not the card token
-$card->token;            // card_… — the token to charge
+$card->token;            // crd_… — the token to charge
 $card->lastFourDigits;
 ```
 
@@ -478,7 +487,9 @@ DimePay::cards()->findRequest($request->token);   // status: STARTED, VERIFICATI
 DimePay::cards()->delete($request->token);        // the card token can no longer be charged; can't be undone
 ```
 
-The outcome also arrives as signed webhook events at your registered endpoint: `card_request.succeeded` (`payload.card.token` is the card token), `card_request.failed`, and `card_request.card_deleted`.
+The outcome also arrives as signed webhook events at your registered endpoint: `card_request.succeeded` (`payload.card.token` is the card token), `card_request.failed`, and `card_request.card_deleted`. DimePay also POSTs to the request's `webhookUrl`, but that
+POST is not signed with your webhook secret: don't act on it, and don't point it at `/dimepay/webhook`, which rejects
+it with `403` (DimePay then keeps retrying). Give it a route that answers `204`.
 
 ---
 
@@ -576,7 +587,7 @@ API calls themselves are not signed. `jwt()` exists only for the Web SDK.
 
 DimePay API v2 POSTs signed events to `POST /dimepay/webhook`. For every delivery the SDK:
 
-1. **Verifies the signature.** `X-Dime-Signature: v1=<hex>` must equal the HMAC-SHA256 of the raw body keyed with your signing secret (constant-time compare). Anything else is rejected, and so is every delivery while no secret is configured.
+1. **Verifies the signature.** `X-Dime-Signature: v1=<hex>` must equal the HMAC-SHA256 of the raw body keyed with your signing secret (constant-time compare). Anything else is rejected with `403` and a warning in the log, and so is every delivery while no secret is configured. DimePay retries rejected deliveries for about 3 days, so fixing the secret recovers them.
 2. **Drops duplicates.** DimePay re-sends an event when your response is late and when you replay it, and every copy has the same `event_id`. Duplicates are acknowledged but not processed twice. If an earlier copy *failed* to process, a replay is processed again.
 3. **Stores and queues it** (`webhook_calls` table), replying `200` immediately. DimePay requires a 2xx within 7 seconds.
 4. **Fires Laravel events** from the queue job.
@@ -945,7 +956,7 @@ Use these when `DIMEPAY_ENV=sandbox`:
 | Discover | `6445 6464 4564 4564` | `04/40` | `123` |
 | UnionPay | `6279 8862 4809 4966` | `04/40` | `123` |
 
-> **Note on card payments in sandbox:** You cannot pass raw card numbers to the Payments API. You must go through the card tokenization flow to get a `card_…` token first, even in sandbox.
+> **Note on card payments in sandbox:** You cannot pass raw card numbers to the Payments API. You must go through the card tokenization flow to get a `crd_…` token first, even in sandbox.
 
 The package's own live test suite runs against the sandbox: `DIMEPAY_CLIENT_KEY=ck_… DIMEPAY_SECRET_KEY=sk_… vendor/bin/pest tests/Sandbox --group sandbox`.
 
@@ -960,7 +971,7 @@ No. API v2 requests are plain JSON authenticated with your key pair. You only ne
 Yes. Set `DIMEPAY_ROUTES_ENABLED=false` and call services directly from your own controllers.
 
 **Q: Can I process payments with raw card numbers?**
-No. DimePay requires card tokenization first. All card payments use a `card_xxx` token obtained through the hosted card form. This is a PCI compliance requirement.
+No. DimePay requires card tokenization first. All card payments use a `crd_xxx` token obtained through the hosted card form. This is a PCI compliance requirement.
 
 **Q: What's the difference between `orders()->create()` and `payments()->hostedPage()`?**
 They take the same `CreateOrderData` and create the same order. `orders()->create()` returns the full order; `payments()->hostedPage()` returns only what a redirect needs. Both give you `paymentUrl`.

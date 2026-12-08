@@ -30,6 +30,11 @@ final class CardRequestResponseData extends Data
         public ?string $lastFourDigits = null,
         public ?string $cardScheme = null,
         public ?string $cardExpiry = null,
+        /**
+         * Whether this request is closed: `true` once it has succeeded or failed. It says nothing about the
+         * card (a 12/29 card's request reads `true` once verified): read `cardExpiry` for that. The
+         * `card_request.succeeded` webhook's `card.expired` is this flag too.
+         */
         public ?bool $expired = null,
         public ?array $metadata = null,
         public ?string $createdAt = null,
