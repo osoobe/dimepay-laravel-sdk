@@ -4,6 +4,7 @@
 [![Tests](https://img.shields.io/github/actions/workflow/status/osoobe/dimepay-laravel-sdk/tests.yml?label=tests&style=flat-square)](https://github.com/osoobe/dimepay-laravel-sdk/actions)
 [![PHP Version](https://img.shields.io/badge/php-%5E8.2-blue.svg?style=flat-square)](https://www.php.net/)
 [![Laravel](https://img.shields.io/badge/laravel-12%20%7C%2013-red.svg?style=flat-square)](https://laravel.com)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE.md)
 
 A first-class Laravel SDK for the [DimePay](https://docs.dimepay.net) payment gateway, on DimePay API v2. Handles orders, hosted payments, card tokenization, sale/auth/increment/capture/void/refund, transactions, Dime Bridge, recurring subscriptions, signed webhooks, and multi-tenant credentials.
