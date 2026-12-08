@@ -8,6 +8,13 @@ use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
 use Osoobe\DimePay\Exceptions\DimePayException;
 
+/**
+ * Signs the order claims for the Dime Web SDK 2.x payment page
+ * (`POST /orders/sdk` takes them as `data`, a JWT signed with your secret key).
+ *
+ * API requests themselves are not signed: v2 authenticates with
+ * `X-Dime-Client` + `Authorization: Bearer`.
+ */
 class JwtSigner
 {
     private string $secretKey;
@@ -40,15 +47,6 @@ class JwtSigner
         ]);
 
         return JWT::encode($claims, $this->secretKey, $this->algorithm);
-    }
-
-    /**
-     * Sign a token string for GET /orders/{token}.
-     * Docs: jwt.sign({ token: 'order_xxx' }, secret)
-     */
-    public function signString(string $value): string
-    {
-        return $this->sign(['token' => $value]);
     }
 
     /**

@@ -6,17 +6,23 @@ namespace Osoobe\DimePay;
 
 use Illuminate\Foundation\Console\AboutCommand;
 use Osoobe\DimePay\Commands\InstallCommand;
+use Osoobe\DimePay\Commands\PingCommand;
+use Osoobe\DimePay\Commands\RegisterWebhookCommand;
 use Osoobe\DimePay\Contracts\CardServiceInterface;
 use Osoobe\DimePay\Contracts\DimePayClientInterface;
 use Osoobe\DimePay\Contracts\OrderServiceInterface;
 use Osoobe\DimePay\Contracts\PaymentServiceInterface;
 use Osoobe\DimePay\Contracts\TransactionServiceInterface;
+use Osoobe\DimePay\Contracts\WebhookSecretResolver;
+use Osoobe\DimePay\Contracts\WebhookServiceInterface;
 use Osoobe\DimePay\Http\DimePayClient;
 use Osoobe\DimePay\Services\CardService;
 use Osoobe\DimePay\Services\OrderService;
 use Osoobe\DimePay\Services\PaymentService;
 use Osoobe\DimePay\Services\TransactionService;
+use Osoobe\DimePay\Services\WebhookService;
 use Osoobe\DimePay\Support\JwtSigner;
+use Osoobe\DimePay\Webhooks\ConfigWebhookSecretResolver;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -27,7 +33,7 @@ class DimePayServiceProvider extends PackageServiceProvider
         $package
             ->name('dimepay')
             ->hasConfigFile()
-            ->hasCommand(InstallCommand::class);
+            ->hasCommands([InstallCommand::class, PingCommand::class, RegisterWebhookCommand::class]);
     }
 
     public function packageRegistered(): void
@@ -52,9 +58,15 @@ class DimePayServiceProvider extends PackageServiceProvider
             return new CardService($app->make(DimePayClientInterface::class));
         });
 
-        $this->app->singletonIf(TransactionServiceInterface::class, function () {
-            return new TransactionService;
+        $this->app->singletonIf(TransactionServiceInterface::class, function ($app) {
+            return new TransactionService($app->make(DimePayClientInterface::class));
         });
+
+        $this->app->singletonIf(WebhookServiceInterface::class, function ($app) {
+            return new WebhookService($app->make(DimePayClientInterface::class));
+        });
+
+        $this->app->bindIf(WebhookSecretResolver::class, ConfigWebhookSecretResolver::class);
 
         $this->app->singleton(DimePayManager::class, function ($app) {
             return new DimePayManager($app);
@@ -71,6 +83,7 @@ class DimePayServiceProvider extends PackageServiceProvider
             'Version' => '1.0.0',
             'Environment' => config('dimepay.environment', 'sandbox'),
             'Logging' => config('dimepay.logging.enabled') ? 'enabled' : 'disabled',
+            'Webhook secret' => config('dimepay.webhook.secret') ? 'set' : 'NOT SET (deliveries are rejected)',
         ]);
     }
 }

@@ -3,567 +3,379 @@
 declare(strict_types=1);
 
 /**
- * Comprehensive Sandbox Integration Tests
+ * Live integration tests against the DimePay v2 sandbox. Not part of the default suite.
  *
  * Usage:
  *   DIMEPAY_CLIENT_KEY=ck_xxx DIMEPAY_SECRET_KEY=sk_xxx vendor/bin/pest tests/Sandbox --group sandbox
  *
- * With card token:
- *   DIMEPAY_CLIENT_KEY=ck_xxx DIMEPAY_SECRET_KEY=sk_xxx DIMEPAY_TEST_CARD_TOKEN=card_xxx vendor/bin/pest tests/Sandbox --group sandbox
+ * Optional, to unlock more flows:
+ *   DIMEPAY_TEST_CARD_TOKEN=crd_xxx            charge flows (sale, auth, capture, void, increment, refund)
+ *   DIMEPAY_TEST_CARD_REQUEST_TOKEN=crq_xxx    verify + find: open a request, enter a test card on its
+ *                                              card_url, then run this (sandbox amount is always 65)
+ *   DIMEPAY_TEST_BRIDGE_DESTINATION=brm_xxx    Dime Bridge orders, for an account with a linked merchant
  */
 
+use Illuminate\Support\Str;
 use Osoobe\DimePay\Data\Cards\CardRequestData;
-use Osoobe\DimePay\Data\Cards\CardRequestResponseData;
 use Osoobe\DimePay\Data\Orders\CreateOrderData;
-use Osoobe\DimePay\Data\Orders\CreateOrderResponseData;
-use Osoobe\DimePay\Data\Orders\OrderResponseData;
-use Osoobe\DimePay\Data\Orders\SubscriptionInstructionsData;
 use Osoobe\DimePay\Data\Payments\DirectPaymentData;
-use Osoobe\DimePay\Data\Payments\HostedPageResponseData;
 use Osoobe\DimePay\Data\Payments\PaymentResponseData;
+use Osoobe\DimePay\Data\Shared\BridgePaymentData;
 use Osoobe\DimePay\Exceptions\DimePayException;
-use Osoobe\DimePay\Exceptions\DimePayServerException;
+use Osoobe\DimePay\Exceptions\DimePayValidationException;
 use Osoobe\DimePay\Http\DimePayClient;
 use Osoobe\DimePay\Services\CardService;
 use Osoobe\DimePay\Services\OrderService;
 use Osoobe\DimePay\Services\PaymentService;
+use Osoobe\DimePay\Services\TransactionService;
 use Osoobe\DimePay\Tests\Sandbox\TestCards;
 use Osoobe\DimePay\Tests\TestCase;
 
 uses(TestCase::class)->group('sandbox');
 
+beforeEach(function () {
+    if (!getenv('DIMEPAY_CLIENT_KEY') || !getenv('DIMEPAY_SECRET_KEY')) {
+        $this->markTestSkipped('Set DIMEPAY_CLIENT_KEY and DIMEPAY_SECRET_KEY (sandbox keys) to run the sandbox suite.');
+    }
+});
+
 // ─────────────────────────────────────────────────────────────
-// Config & Helpers
+// Config & helpers
 // ─────────────────────────────────────────────────────────────
 
-function sandboxApiConfig(): array
+function liveClient(): DimePayClient
 {
-    return [
+    return new DimePayClient([
         'environment' => 'sandbox',
         'client_key' => (string) getenv('DIMEPAY_CLIENT_KEY'),
         'secret_key' => (string) getenv('DIMEPAY_SECRET_KEY'),
-        'base_urls' => [
-            'sandbox' => 'https://sandbox.api.dimepay.app/dapi/v1',
-            'production' => 'https://api.dimepay.app/dapi/v1',
-        ],
         'timeout' => 30,
         'retries' => 1,
         'retry_delay' => 500,
-        'logging' => ['enabled' => false, 'channel' => 'stack', 'level' => 'debug'],
-        'webhook' => ['secret' => null, 'tolerance' => 300],
-        'jwt' => ['algorithm' => 'HS256', 'ttl' => 3600],
-    ];
+        'logging' => ['enabled' => false],
+    ]);
 }
 
-function sandboxApiClient(): DimePayClient
+function liveOrders(): OrderService
 {
-    return new DimePayClient(sandboxApiConfig());
-}
-function sandboxOrderService(): OrderService
-{
-    return new OrderService(sandboxApiClient());
-}
-function sandboxPaymentService(): PaymentService
-{
-    return new PaymentService(sandboxApiClient());
-}
-function sandboxCardService(): CardService
-{
-    return new CardService(sandboxApiClient());
+    return new OrderService(liveClient());
 }
 
-function baseOrderFields(array $overrides = []): array
+function livePayments(): PaymentService
 {
-    return array_merge([
-        'id' => 'TEST-'.uniqid(),
+    return new PaymentService(liveClient());
+}
+
+function liveCards(): CardService
+{
+    return new CardService(liveClient());
+}
+
+function liveTransactions(): TransactionService
+{
+    return new TransactionService(liveClient());
+}
+
+function liveOrderData(array $overrides = []): CreateOrderData
+{
+    return CreateOrderData::from(array_merge([
+        'id' => (string) Str::uuid(),
         'total' => 5000,
         'subtotal' => 5000,
         'currency' => 'JMD',
         'email' => 'test@example.com',
-        'ipAddress' => '127.0.0.1',
         'referenceTransactionId' => 'REF-'.uniqid(),
-        'webhookUrl' => 'https://webhook.site/test',
         'redirectUrl' => 'https://example.com/callback',
-        'checkoutUrl' => 'https://example.com/checkout',
         'orderComments' => 'Sandbox test',
+        'metadata' => ['suite' => 'dimepay-sdk-sandbox'],
         'items' => [
-            [
-                'id' => 'item-1',
-                'name' => 'Test Item',
-                'price' => 5000,
-                'quantity' => 1,
-                'sku' => 'TEST-001',
-                'shortDescription' => 'A test item',
-                'imageUrl' => 'https://example.com/image.jpg',
-            ],
+            ['id' => 'item-1', 'name' => 'Test Item', 'price' => 5000, 'quantity' => 1, 'sku' => 'TEST-001', 'shortDescription' => 'A test item'],
         ],
-        'taxes' => [],
-        // NOTE: do NOT include split here — even empty array triggers Bridge check
-    ], $overrides);
+    ], $overrides));
 }
 
-function makeOrderData(array $overrides = []): CreateOrderData
+function liveChargeData(string $cardToken, array $overrides = []): DirectPaymentData
 {
-    return CreateOrderData::from(baseOrderFields($overrides));
+    return DirectPaymentData::from(array_merge([
+        'id' => (string) Str::uuid(),
+        'cardToken' => $cardToken,
+        'total' => 5000,
+        'subtotal' => 5000,
+        'currency' => 'JMD',
+        'email' => 'test@example.com',
+        'ipAddress' => '203.0.113.7',
+        'referenceTransactionId' => 'REF-'.uniqid(),
+    ], $overrides));
 }
 
-function makeDirectPaymentData(string $cardToken, array $overrides = []): DirectPaymentData
+function livePerson(): array
 {
-    return DirectPaymentData::from(array_merge(
-        baseOrderFields($overrides),
-        ['paymentParams' => ['source' => 'TOKEN', 'token' => $cardToken]]
-    ));
+    return [
+        'name' => 'Michael Scott',
+        'email' => 'mscott@example.com',
+        'phone' => '+18765551234',
+        'street' => '555 Lackawanna Ave',
+        'city' => 'Scranton',
+        'stateOrProvinceName' => 'Pennsylvania',
+        'postalCode' => '18508',
+        'countryName' => 'United States',
+        'countryCode' => 'US',
+    ];
 }
 
-function dumpException(DimePayException $e): void
+/**
+ * Run a sandbox call; on failure, dump DimePay's error before rethrowing.
+ */
+function live(callable $call): mixed
 {
-    dump(['status' => $e->getStatus(), 'code' => $e->getErrorCode(), 'message' => $e->getMessage(), 'details' => $e->getDetails()]);
+    try {
+        return $call();
+    } catch (DimePayException $e) {
+        dump([
+            'status' => $e->getStatus(),
+            'type' => $e->getErrorType(),
+            'code' => $e->getErrorCode(),
+            'param' => $e->getParam(),
+            'message' => $e->getMessage(),
+        ]);
+
+        throw $e;
+    }
 }
 
-// ─────────────────────────────────────────────────────────────
-// Orders — Full Flow
-// ─────────────────────────────────────────────────────────────
+function liveCardToken(): string
+{
+    return getenv('DIMEPAY_TEST_CARD_TOKEN') ?: test()->markTestSkipped('Set DIMEPAY_TEST_CARD_TOKEN');
+}
 
-it('creates an order and returns a valid order_url', function () {
-    try {
-        $response = sandboxOrderService()->create(makeOrderData());
-        expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-        expect($response->orderUrl)->toContain('dimepay');
-        dump(['✓ order_url' => $response->orderUrl]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
+/**
+ * Right after a sale, a refund fails with 400 "ledger is not found" until DimePay has booked the sale
+ * (under 30 seconds in sandbox). That error means nothing was refunded, so only it is retried.
+ */
+function liveRefundOnceBooked(string $transactionToken, ?float $amount = null): PaymentResponseData
+{
+    $deadline = time() + 90;
 
-it('fetches an order by token — requires real order token from webhook', function () {
-    /**
-     * The order_url returned from POST /orders is a hosted payment page URL.
-     * The actual order token (format: order_xxx) is only returned via webhook
-     * after the customer completes payment.
-     *
-     * To test this: complete a payment on the hosted page, get the token
-     * from the webhook payload, then pass it via env:
-     *   DIMEPAY_TEST_ORDER_TOKEN=order_xxx vendor/bin/pest tests/Sandbox --group sandbox
-     */
-    $token = getenv('DIMEPAY_TEST_ORDER_TOKEN')
-        ?: $this->markTestSkipped('Set DIMEPAY_TEST_ORDER_TOKEN (from webhook) to test order fetch');
-
-    try {
-        $order = sandboxOrderService()->find($token);
-        expect($order)->toBeInstanceOf(OrderResponseData::class);
-        dump(['✓ id' => $order->id, '✓ status' => $order->status, '✓ currency' => $order->currency]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('creates an order with billing and shipping person', function () {
-    try {
-        $response = sandboxOrderService()->create(makeOrderData([
-            'billingPerson' => [
-                'name' => 'Michael Scott',
-                'street' => '555 Lackawanna Ave',
-                'city' => 'Scranton',
-                'stateOrProvinceName' => 'Pennsylvania',
-                'stateOrProvinceCode' => 'PA',
-                'postalCode' => '18508',
-                'countryName' => 'United States',
-                'countryCode' => 'US',
-                'email' => 'mscott@example.com',
-                'companyName' => '',
-                'phone' => '',
-            ],
-            'shippingPerson' => [
-                'name' => 'Michael Scott',
-                'street' => '555 Lackawanna Ave',
-                'city' => 'Scranton',
-                'stateOrProvinceName' => 'Pennsylvania',
-                'stateOrProvinceCode' => 'PA',
-                'postalCode' => '18508',
-                'countryName' => 'United States',
-                'countryCode' => 'US',
-                'email' => 'mscott@example.com',
-                'companyName' => '',
-                'phone' => '',
-            ],
-        ]));
-        expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-        dump(['✓ with persons' => $response->orderUrl]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('creates an order with multiple items', function () {
-    try {
-        $response = sandboxOrderService()->create(makeOrderData([
-            'total' => 10000,
-            'subtotal' => 10000,
-            'items' => [
-                ['id' => 'item-1', 'name' => 'Item One', 'price' => 4000, 'quantity' => 1, 'sku' => 'ITEM-1', 'shortDescription' => '', 'imageUrl' => 'https://example.com/img.jpg'],
-                ['id' => 'item-2', 'name' => 'Item Two', 'price' => 3000, 'quantity' => 1, 'sku' => 'ITEM-2', 'shortDescription' => '', 'imageUrl' => 'https://example.com/img.jpg'],
-                ['id' => 'item-3', 'name' => 'Item Three', 'price' => 1500, 'quantity' => 2, 'sku' => 'ITEM-3', 'shortDescription' => '', 'imageUrl' => 'https://example.com/img.jpg'],
-            ],
-        ]));
-        expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-        dump(['✓ multi-item' => $response->orderUrl]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-// ─────────────────────────────────────────────────────────────
-// Hosted Payment Page
-// ─────────────────────────────────────────────────────────────
-
-it('creates a hosted payment page', function () {
-    try {
-        $response = sandboxPaymentService()->hostedPage(makeOrderData());
-        expect($response)->toBeInstanceOf(HostedPageResponseData::class);
-        expect($response->orderUrl)->toContain('dimepay');
-        dump(['✓ hosted page' => $response->orderUrl]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('creates a hosted payment page with tokenize enabled', function () {
-    try {
-        $response = sandboxPaymentService()->hostedPage(makeOrderData(['tokenize' => true]));
-        expect($response)->toBeInstanceOf(HostedPageResponseData::class);
-        dump(['✓ tokenize hosted page' => $response->orderUrl]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-// ─────────────────────────────────────────────────────────────
-// Card Tokenization
-// ─────────────────────────────────────────────────────────────
-
-it('creates a card tokenization request', function () {
-    try {
-        $response = sandboxCardService()->requestToken(CardRequestData::from([
-            'id' => 'CARD-REQ-'.uniqid(),
-            'webhookUrl' => 'https://webhook.site/test',
-            'redirectUrl' => 'https://example.com/card-saved',
-        ]));
-        expect($response)->toBeInstanceOf(CardRequestResponseData::class);
-        expect($response->token)->not->toBeEmpty();
-        expect($response->cardUrl)->not->toBeEmpty();
-        dump(['✓ token' => $response->token, '✓ card_url' => $response->cardUrl]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-// ─────────────────────────────────────────────────────────────
-// Dime Bridge — Skip if not enabled for account
-// ─────────────────────────────────────────────────────────────
-
-it('creates a two-merchant split order', function () {
-    try {
-        $response = sandboxOrderService()->create(makeOrderData([
-            'total' => 2000,
-            'subtotal' => 2000,
-            'items' => [
-                ['id' => 'SKU-BOOK', 'name' => 'Book', 'price' => 500, 'quantity' => 1, 'sku' => 'BOOK', 'shortDescription' => '', 'imageUrl' => 'https://example.com/img.jpg', 'merchantId' => 'm4D8mQ1wMrdTUIg'],
-                ['id' => 'SKU-COURSE', 'name' => 'Course', 'price' => 1500, 'quantity' => 1, 'sku' => 'COURSE', 'shortDescription' => '', 'imageUrl' => 'https://example.com/img.jpg', 'merchantId' => 'm7UarSiV9zWxN6v'],
-            ],
-            'split' => [
-                ['merchantId' => 'm4D8mQ1wMrdTUIg', 'amount' => 500, 'fee' => 10],
-                ['merchantId' => 'm7UarSiV9zWxN6v', 'amount' => 1500, 'fee' => 30],
-            ],
-        ]));
-        expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-        dump(['✓ two-merchant bridge' => $response->orderUrl]);
-    } catch (DimePayServerException $e) {
-        if (str_contains($e->getMessage(), 'Bridge is not available')) {
-            $this->markTestSkipped('Dime Bridge not enabled for this sandbox account');
-        }
-        throw $e;
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('creates a single-merchant bridge order', function () {
-    try {
-        $response = sandboxOrderService()->create(makeOrderData([
-            'items' => [
-                ['id' => 'SKU-1', 'name' => 'Item', 'price' => 5000, 'quantity' => 1, 'sku' => 'SKU-1', 'shortDescription' => '', 'imageUrl' => 'https://example.com/img.jpg', 'merchantId' => 'm4D8mQ1wMrdTUIg'],
-            ],
-            'split' => [
-                ['merchantId' => 'm4D8mQ1wMrdTUIg', 'amount' => 5000, 'fee' => 10],
-            ],
-        ]));
-        expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-        dump(['✓ single-merchant bridge' => $response->orderUrl]);
-    } catch (DimePayServerException $e) {
-        if (str_contains($e->getMessage(), 'Bridge is not available')) {
-            $this->markTestSkipped('Dime Bridge not enabled for this sandbox account');
-        }
-        throw $e;
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('creates a bridge order with multiple items per merchant', function () {
-    try {
-        $response = sandboxOrderService()->create(makeOrderData([
-            'total' => 5000,
-            'subtotal' => 5000,
-            'items' => [
-                ['id' => 'item-1', 'name' => 'Book A', 'price' => 1000, 'quantity' => 1, 'sku' => 'BOOK-A', 'shortDescription' => '', 'imageUrl' => 'https://example.com/img.jpg', 'merchantId' => 'm4D8mQ1wMrdTUIg'],
-                ['id' => 'item-2', 'name' => 'Book B', 'price' => 1000, 'quantity' => 1, 'sku' => 'BOOK-B', 'shortDescription' => '', 'imageUrl' => 'https://example.com/img.jpg', 'merchantId' => 'm4D8mQ1wMrdTUIg'],
-                ['id' => 'item-3', 'name' => 'Course', 'price' => 3000, 'quantity' => 1, 'sku' => 'COURSE', 'shortDescription' => '', 'imageUrl' => 'https://example.com/img.jpg', 'merchantId' => 'm7UarSiV9zWxN6v'],
-            ],
-            'split' => [
-                ['merchantId' => 'm4D8mQ1wMrdTUIg', 'amount' => 2000, 'fee' => 10],
-                ['merchantId' => 'm7UarSiV9zWxN6v', 'amount' => 3000, 'fee' => 30],
-            ],
-        ]));
-        expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-        dump(['✓ multi-item bridge' => $response->orderUrl]);
-    } catch (DimePayServerException $e) {
-        if (str_contains($e->getMessage(), 'Bridge is not available')) {
-            $this->markTestSkipped('Dime Bridge not enabled for this sandbox account');
-        }
-        throw $e;
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('creates a bridge order with zero platform fee', function () {
-    try {
-        $response = sandboxOrderService()->create(makeOrderData([
-            'total' => 2000,
-            'subtotal' => 2000,
-            'items' => [
-                ['id' => 'SKU-1', 'name' => 'Item A', 'price' => 1000, 'quantity' => 1, 'sku' => 'SKU-1', 'shortDescription' => '', 'imageUrl' => 'https://example.com/img.jpg', 'merchantId' => 'm4D8mQ1wMrdTUIg'],
-                ['id' => 'SKU-2', 'name' => 'Item B', 'price' => 1000, 'quantity' => 1, 'sku' => 'SKU-2', 'shortDescription' => '', 'imageUrl' => 'https://example.com/img.jpg', 'merchantId' => 'm7UarSiV9zWxN6v'],
-            ],
-            'split' => [
-                ['merchantId' => 'm4D8mQ1wMrdTUIg', 'amount' => 1000, 'fee' => 0],
-                ['merchantId' => 'm7UarSiV9zWxN6v', 'amount' => 1000, 'fee' => 0],
-            ],
-        ]));
-        expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-        dump(['✓ zero-fee bridge' => $response->orderUrl]);
-    } catch (DimePayServerException $e) {
-        if (str_contains($e->getMessage(), 'Bridge is not available')) {
-            $this->markTestSkipped('Dime Bridge not enabled for this sandbox account');
-        }
-        throw $e;
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-// ─────────────────────────────────────────────────────────────
-// Recurring / Subscriptions
-// ─────────────────────────────────────────────────────────────
-
-it('creates a monthly subscription order', function () {
-    try {
-        $response = sandboxOrderService()->create(makeOrderData([
-            'isSubscription' => true,
-            'tokenize' => true,
-            'subscriptionInstructions' => ['recurringFrequency' => 'MONTHLY', 'billingCycles' => 12],
-        ]));
-        expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-        dump(['✓ monthly sub' => $response->orderUrl]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('creates a weekly subscription order', function () {
-    try {
-        $response = sandboxOrderService()->create(makeOrderData([
-            'isSubscription' => true,
-            'tokenize' => true,
-            'subscriptionInstructions' => ['recurringFrequency' => 'WEEKLY', 'billingCycles' => 52],
-        ]));
-        expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-        dump(['✓ weekly sub' => $response->orderUrl]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('creates a yearly subscription order', function () {
-    try {
-        $response = sandboxOrderService()->create(makeOrderData([
-            'isSubscription' => true,
-            'tokenize' => true,
-            'subscriptionInstructions' => ['recurringFrequency' => 'YEARLY', 'billingCycles' => 3],
-        ]));
-        expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-        dump(['✓ yearly sub' => $response->orderUrl]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('creates a subscription using SubscriptionInstructionsData object directly', function () {
-    try {
-        $response = sandboxOrderService()->create(new CreateOrderData(
-            id: 'SUB-OBJ-'.uniqid(),
-            total: 9900,
-            subtotal: 9900,
-            currency: 'USD',
-            email: 'premium@example.com',
-            ipAddress: '127.0.0.1',
-            referenceTransactionId: 'REF-SUB-'.uniqid(),
-            webhookUrl: 'https://webhook.site/test',
-            redirectUrl: 'https://example.com/callback',
-            checkoutUrl: 'https://example.com/checkout',
-            isSubscription: true,
-            tokenize: true,
-            subscriptionInstructions: new SubscriptionInstructionsData(
-                recurringFrequency: 'MONTHLY',
-                billingCycles: 24,
-            ),
-            items: [
-                ['id' => 'PLAN-PREMIUM', 'name' => 'Premium Plan', 'price' => 9900, 'quantity' => 1, 'sku' => 'PREMIUM', 'shortDescription' => '', 'imageUrl' => 'https://example.com/img.jpg'],
-            ],
-            taxes: [],
-        ));
-        expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-        dump(['✓ sub object' => $response->orderUrl]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('creates a subscription without tokenize', function () {
-    try {
-        $response = sandboxOrderService()->create(makeOrderData([
-            'isSubscription' => true,
-            'tokenize' => false,
-            'subscriptionInstructions' => ['recurringFrequency' => 'MONTHLY', 'billingCycles' => 6],
-        ]));
-        expect($response)->toBeInstanceOf(CreateOrderResponseData::class);
-        dump(['✓ sub without tokenize' => $response->orderUrl]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-// ─────────────────────────────────────────────────────────────
-// Card Payment Flows (require DIMEPAY_TEST_CARD_TOKEN)
-// ─────────────────────────────────────────────────────────────
-
-it('authorizes a payment', function () {
-    $token = getenv('DIMEPAY_TEST_CARD_TOKEN') ?: $this->markTestSkipped('Set DIMEPAY_TEST_CARD_TOKEN');
-
-    try {
-        $response = sandboxPaymentService()->authorize(makeDirectPaymentData($token));
-        expect($response)->toBeInstanceOf(PaymentResponseData::class);
-        dump(['✓ auth' => $response->id, 'status' => $response->status]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('processes a sale', function () {
-    $token = getenv('DIMEPAY_TEST_CARD_TOKEN') ?: $this->markTestSkipped('Set DIMEPAY_TEST_CARD_TOKEN');
-
-    try {
-        $response = sandboxPaymentService()->sale(makeDirectPaymentData($token));
-        expect($response)->toBeInstanceOf(PaymentResponseData::class);
-        dump(['✓ sale' => $response->id, 'status' => $response->status]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('authorizes then captures a payment', function () {
-    $token = getenv('DIMEPAY_TEST_CARD_TOKEN') ?: $this->markTestSkipped('Set DIMEPAY_TEST_CARD_TOKEN');
-
-    try {
-        $auth = sandboxPaymentService()->authorize(makeDirectPaymentData($token));
-        dump(['✓ auth' => $auth->id]);
-        $capture = sandboxPaymentService()->capture($auth->id);
-        expect($capture)->toBeInstanceOf(PaymentResponseData::class);
-        dump(['✓ capture' => $capture->id, 'status' => $capture->status]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('authorizes then voids a payment', function () {
-    $token = getenv('DIMEPAY_TEST_CARD_TOKEN') ?: $this->markTestSkipped('Set DIMEPAY_TEST_CARD_TOKEN');
-
-    try {
-        $auth = sandboxPaymentService()->authorize(makeDirectPaymentData($token));
-        dump(['✓ auth' => $auth->id]);
-        $void = sandboxPaymentService()->void($auth->id);
-        expect($void)->toBeInstanceOf(PaymentResponseData::class);
-        dump(['✓ void' => $void->id, 'status' => $void->status]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-it('processes a sale then refunds it', function () {
-    $token = getenv('DIMEPAY_TEST_CARD_TOKEN') ?: $this->markTestSkipped('Set DIMEPAY_TEST_CARD_TOKEN');
-
-    try {
-        $sale = sandboxPaymentService()->sale(makeDirectPaymentData($token));
-        dump(['✓ sale' => $sale->id]);
-        $refund = sandboxPaymentService()->refund($sale->id);
-        expect($refund)->toBeInstanceOf(PaymentResponseData::class);
-        dump(['✓ refund' => $refund->id, 'status' => $refund->status]);
-    } catch (DimePayException $e) {
-        dumpException($e);
-        throw $e;
-    }
-});
-
-// ─────────────────────────────────────────────────────────────
-// Per-brand hosted pages
-// ─────────────────────────────────────────────────────────────
-
-$brands = ['visa' => TestCards::VISA, 'mastercard' => TestCards::MASTERCARD, 'amex' => TestCards::AMEX];
-
-foreach ($brands as $key => $card) {
-    it("creates hosted page for {$card['brand']} card", function () use ($card) {
+    while (true) {
         try {
-            $response = sandboxPaymentService()->hostedPage(makeOrderData());
-            expect($response)->toBeInstanceOf(HostedPageResponseData::class);
-            dump([
-                "✓ {$card['brand']}" => $response->orderUrl,
-                'test_card' => $card['number'],
-                'expiry' => $card['expiration_date'],
-                'cvv' => $card['cvv'],
-            ]);
-        } catch (DimePayException $e) {
-            dumpException($e);
-            throw $e;
+            return livePayments()->refund($transactionToken, $amount);
+        } catch (DimePayValidationException $e) {
+            if (!str_contains($e->getMessage(), 'ledger is not found') || time() >= $deadline) {
+                throw $e;
+            }
+
+            sleep(5);
         }
-    });
+    }
 }
+
+// ─────────────────────────────────────────────────────────────
+// Status
+// ─────────────────────────────────────────────────────────────
+
+it('reaches the v2 sandbox without keys', function () {
+    expect(live(fn () => liveClient()->ping()))->toBe(['status' => 'ok', 'version' => 'v2']);
+});
+
+it('accepts the sandbox keys', function () {
+    expect(live(fn () => liveClient()->get('/webhook-event-types'))['data'] ?? [])->toContain('payment.succeeded');
+});
+
+// ─────────────────────────────────────────────────────────────
+// Orders
+// ─────────────────────────────────────────────────────────────
+
+it('creates an order, then finds it by token and by origin_id', function () {
+    $data = liveOrderData();
+    $order = live(fn () => liveOrders()->create($data));
+
+    expect($order->token)->not->toBeEmpty()
+        ->and($order->status)->toBe('PENDING')
+        ->and($order->reference)->toBe($data->id)
+        ->and($order->paymentUrl)->toBe('https://pay.sandbox.dimepay.app/e-order/'.$order->token);
+    dump(['✓ pay at' => $order->paymentUrl]);
+
+    $found = live(fn () => liveOrders()->find($order->token));
+    expect($found->token)->toBe($order->token)
+        ->and($found->metadata)->toBe(['suite' => 'dimepay-sdk-sandbox']);
+
+    $page = live(fn () => liveOrders()->list(['origin_id' => $data->id]));
+    expect(collect($page->data)->pluck('token')->all())->toContain($order->token);
+});
+
+it('walks order pages with autoPaging without repeating an order', function () {
+    // Make sure there is more than one page of 2.
+    foreach (range(1, 3) as $i) {
+        live(fn () => liveOrders()->create(liveOrderData()));
+    }
+
+    $first = live(fn () => liveOrders()->list(['limit' => 2]));
+    $tokens = live(fn () => $first->autoPaging()->take(5)->map(fn ($order) => $order->token)->all());
+
+    expect($first->hasMore)->toBeTrue()
+        ->and($tokens)->toHaveCount(5)
+        ->and(array_unique($tokens))->toHaveCount(5)
+        ->and(array_slice($tokens, 0, 2))->toBe(collect($first->data)->pluck('token')->all());
+});
+
+it('creates an order with billing and shipping person and several items', function () {
+    $order = live(fn () => liveOrders()->create(liveOrderData([
+        'total' => 10000,
+        'subtotal' => 10000,
+        'billingPerson' => livePerson(),
+        'shippingPerson' => livePerson(),
+        'items' => [
+            ['id' => 'item-1', 'name' => 'Item One', 'price' => 4000, 'quantity' => 1],
+            ['id' => 'item-2', 'name' => 'Item Two', 'price' => 3000, 'quantity' => 1],
+            ['id' => 'item-3', 'name' => 'Item Three', 'price' => 1500, 'quantity' => 2],
+        ],
+    ])));
+
+    expect($order->lineItems)->toHaveCount(3)
+        ->and($order->lineItems[2]->quantity)->toBe(2);
+});
+
+it('rejects a total under the currency minimum', function () {
+    expect(fn () => live(fn () => liveOrders()->create(liveOrderData(['total' => 100, 'subtotal' => 100]))))
+        ->toThrow(DimePayException::class);
+});
+
+// ─────────────────────────────────────────────────────────────
+// Hosted payment page
+// ─────────────────────────────────────────────────────────────
+
+it('creates a hosted payment page', function (bool $tokenize) {
+    $page = live(fn () => livePayments()->hostedPage(liveOrderData(['tokenize' => $tokenize])));
+
+    expect($page->paymentUrl)->toBe('https://pay.sandbox.dimepay.app/e-order/'.$page->token);
+    dump(['✓ hosted page'.($tokenize ? ' (tokenize)' : '') => $page->paymentUrl]);
+})->with(['plain' => false, 'tokenize' => true]);
+
+// ─────────────────────────────────────────────────────────────
+// Card tokenization
+// ─────────────────────────────────────────────────────────────
+
+it('opens and retrieves a card tokenization request', function () {
+    $request = live(fn () => liveCards()->requestToken(new CardRequestData(
+        webhookUrl: 'https://example.com/hooks/card',
+        id: 'CARD-REQ-'.uniqid(),
+        currency: 'JMD',
+        redirectUrl: 'https://example.com/card-saved',
+    )));
+
+    expect($request->cardUrl)->not->toBeEmpty()
+        ->and($request->status)->toBe('STARTED');
+    dump(['✓ enter a test card at' => $request->cardUrl, 'then set DIMEPAY_TEST_CARD_REQUEST_TOKEN' => $request->token]);
+
+    expect(live(fn () => liveCards()->findRequest($request->token))->token)->toBe($request->token);
+});
+
+it('verifies a card request and returns the card token', function () {
+    $requestToken = getenv('DIMEPAY_TEST_CARD_REQUEST_TOKEN') ?: $this->markTestSkipped('Set DIMEPAY_TEST_CARD_REQUEST_TOKEN');
+
+    if (live(fn () => liveCards()->findRequest($requestToken))->status === 'VERIFICATION') {
+        live(fn () => liveCards()->verify($requestToken, 65));
+    }
+
+    $card = live(fn () => liveCards()->find($requestToken));
+
+    expect($card->token)->not->toBeEmpty();
+    dump(['✓ set DIMEPAY_TEST_CARD_TOKEN' => $card->token]);
+});
+
+// ─────────────────────────────────────────────────────────────
+// Recurring
+// ─────────────────────────────────────────────────────────────
+
+it('creates a subscription order', function (string $frequency, int $cycles) {
+    $order = live(fn () => liveOrders()->create(liveOrderData([
+        'total' => 49,
+        'subtotal' => 49,
+        'currency' => 'USD',
+        'isSubscription' => true,
+        'tokenize' => true,
+        'billingPerson' => livePerson(),
+        'subscriptionInstructions' => ['recurringFrequency' => $frequency, 'billingCycles' => $cycles],
+        'items' => [['id' => 'PLAN', 'name' => "{$frequency} plan", 'price' => 49, 'quantity' => 1]],
+    ])));
+
+    expect($order->token)->not->toBeEmpty();
+})->with([
+    'weekly' => ['WEEKLY', 52],
+    'monthly' => ['MONTHLY', 12],
+    'yearly' => ['YEARLY', 3],
+]);
+
+// ─────────────────────────────────────────────────────────────
+// Dime Bridge
+// ─────────────────────────────────────────────────────────────
+
+it('creates a Bridge order for a linked merchant', function () {
+    $destination = getenv('DIMEPAY_TEST_BRIDGE_DESTINATION') ?: $this->markTestSkipped('Set DIMEPAY_TEST_BRIDGE_DESTINATION');
+
+    $order = live(fn () => liveOrders()->create(liveOrderData([
+        'bridge' => new BridgePaymentData(destination: $destination, fee: 100),
+    ])));
+
+    expect($order->bridge)->not->toBeNull();
+});
+
+// ─────────────────────────────────────────────────────────────
+// Charging a stored card (DIMEPAY_TEST_CARD_TOKEN)
+// ─────────────────────────────────────────────────────────────
+
+it('processes a sale and finds its transaction', function () {
+    $data = liveChargeData(liveCardToken());
+    $sale = live(fn () => livePayments()->sale($data));
+
+    expect($sale->status)->toBe('COMPLETE');
+
+    $page = live(fn () => liveTransactions()->list(['order_id' => $data->id]));
+    expect(collect($page->data)->pluck('token')->all())->toContain($sale->token)
+        ->and(live(fn () => liveTransactions()->find($sale->token))->status)->toBe('COMPLETE');
+});
+
+it('authorizes, raises, then captures', function () {
+    $auth = live(fn () => livePayments()->authorize(liveChargeData(liveCardToken())));
+    expect($auth->status)->toBe('AUTHORISED');
+
+    $raised = live(fn () => livePayments()->increment($auth->token, 500));
+    expect($raised->status)->toBe('AUTHORISED');
+
+    expect(live(fn () => livePayments()->capture($auth->token))->status)->toBe('COMPLETE');
+});
+
+it('authorizes then voids', function () {
+    $auth = live(fn () => livePayments()->authorize(liveChargeData(liveCardToken())));
+
+    expect(live(fn () => livePayments()->void($auth->token))->status)->toBe('VOID');
+});
+
+it('refunds part of a sale, then the rest', function () {
+    $sale = live(fn () => livePayments()->sale(liveChargeData(liveCardToken())));
+
+    $partial = live(fn () => liveRefundOnceBooked($sale->token, 1000));
+    expect($partial->status)->toBe('PARTIAL_REFUND')
+        ->and($partial->referenceTransactionId)->toBe($sale->token);
+
+    expect(live(fn () => liveRefundOnceBooked($sale->token))->status)->toBe('REFUND');
+});
+
+// ─────────────────────────────────────────────────────────────
+// Hosted pages to pay by hand with a test card
+// ─────────────────────────────────────────────────────────────
+
+it('creates a hosted page to pay with a test card', function (array $card) {
+    $page = live(fn () => livePayments()->hostedPage(liveOrderData()));
+
+    dump([
+        "✓ {$card['brand']}" => $page->paymentUrl,
+        'number' => $card['number'],
+        'expiry' => $card['expiration_date'],
+        'cvv' => $card['cvv'],
+    ]);
+})->with([
+    'visa' => [TestCards::VISA],
+    'mastercard' => [TestCards::MASTERCARD],
+    'amex' => [TestCards::AMEX],
+]);
